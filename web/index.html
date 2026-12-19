@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Media Studio — yt-dlp &amp; FFmpeg</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Media Studio</span>
+          <span class="brand-sub">yt-dlp &amp; FFmpeg</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="ytdlp" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>yt-dlp Downloader</span>
+        </button>
+
+        <button class="nav-item" data-view="ffmpeg" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect>
+            <line x1="7" y1="2" x2="7" y2="22"></line>
+            <line x1="17" y1="2" x2="17" y2="22"></line>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <line x1="2" y1="7" x2="7" y2="7"></line>
+            <line x1="2" y1="17" x2="7" y2="17"></line>
+            <line x1="17" y1="17" x2="22" y2="17"></line>
+            <line x1="17" y1="7" x2="22" y2="7"></line>
+          </svg>
+          <span>FFmpeg Studio</span>
+        </button>
+
+        <button class="nav-item" data-view="queue" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6"></line>
+            <line x1="8" y1="12" x2="21" y2="12"></line>
+            <line x1="8" y1="18" x2="21" y2="18"></line>
+            <line x1="3" y1="6" x2="3.01" y2="6"></line>
+            <line x1="3" y1="12" x2="3.01" y2="12"></line>
+            <line x1="3" y1="18" x2="3.01" y2="18"></line>
+          </svg>
+          <span>Queue &amp; History</span>
+          <span class="nav-badge hidden" id="nav-queue-badge">0</span>
+        </button>
+
+        <button class="nav-item" data-view="tooling" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+          </svg>
+          <span>Setup / Tools</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-section-label">Live Tool Status</div>
+        <button class="tool-pill" id="pill-ytdlp" type="button" data-goto="tooling" title="Click to configure yt-dlp">
+          <span class="status-dot dot-pending"></span>
+          <span class="tool-pill-name">yt-dlp</span>
+          <span class="tool-pill-state">Checking…</span>
+        </button>
+        <button class="tool-pill" id="pill-ffmpeg" type="button" data-goto="tooling" title="Click to configure FFmpeg">
+          <span class="status-dot dot-pending"></span>
+          <span class="tool-pill-name">FFmpeg</span>
+          <span class="tool-pill-state">Checking…</span>
+        </button>
+        <div class="connection-indicator" id="sse-indicator" title="Real-time updates connection">
+          <span class="status-dot dot-pending"></span>
+          <span>Connecting…</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- Topbar (mobile/compact status & page heading) -->
+      <header class="topbar">
+        <div>
+          <h1 class="page-title" id="page-title">yt-dlp Downloader</h1>
+          <p class="page-subtitle" id="page-subtitle">Fetch metadata, choose formats, and download videos or audio.</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-ghost btn-sm" id="btn-topbar-open-out" type="button" title="Open default output folder in Explorer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>Open Output Folder</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Views -->
+      <section class="view active" id="view-ytdlp" aria-label="yt-dlp Downloader"></section>
+      <section class="view" id="view-ffmpeg" aria-label="FFmpeg Studio"></section>
+      <section class="view" id="view-queue" aria-label="Queue and History"></section>
+      <section class="view" id="view-tooling" aria-label="Setup and Tools"></section>
+    </main>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
