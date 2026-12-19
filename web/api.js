@@ -118,6 +118,7 @@ export const api = {
   cancelJob: (id) => request(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   deleteJob: (id) => request(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearFinishedJobs: () => request('/api/jobs/clear-finished', { method: 'POST' }),
+  startQueue: () => request('/api/jobs/start-queue', { method: 'POST' }),
 
   getHistory: () => request('/api/history'),
   deleteHistoryItem: (id) => request(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' }),

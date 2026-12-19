@@ -579,10 +579,17 @@ export function renderQueueView() {
   if (!container) return;
 
   const isQueue = state.queueSubtab === 'queue';
+  const stagedCount = state.jobs.filter((j) => j.status === 'queued' && j.meta?.staged).length;
   const activeCount = state.jobs.filter((j) => j.status === 'queued' || j.status === 'running').length;
   const finishedCount = state.jobs.filter((j) => j.status !== 'queued' && j.status !== 'running').length;
 
   container.innerHTML = `
+    ${isQueue && stagedCount > 0 ? `
+      <div class="staged-banner">
+        <span class="staged-banner-text"><strong>${stagedCount} item${stagedCount === 1 ? '' : 's'} waiting in your queue</strong> — ready to download and convert together.</span>
+        <button class="btn btn-primary btn-sm" type="button" id="btn-start-queue">Start Queue (${stagedCount})</button>
+      </div>
+    ` : ''}
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap;">
         <div class="subtabs" role="tablist">
@@ -625,6 +632,17 @@ export function renderQueueView() {
       state.queueSubtab = btn.dataset.subtab;
       renderQueueView();
     });
+  });
+
+  container.querySelector('#btn-start-queue')?.addEventListener('click', async () => {
+    try {
+      const res = await api.startQueue();
+      const count = res?.count || 0;
+      await loadJobs();
+      showToast(count > 0 ? `Started ${count} queued item${count === 1 ? '' : 's'}!` : 'Queue is already running.', 'success');
+    } catch (err) {
+      showToast(`Failed to start queue: ${err.message}`, 'error');
+    }
   });
 
   container.querySelector('#btn-clear-finished')?.addEventListener('click', async () => {
@@ -799,7 +817,35 @@ function handleUpdatesEvent(payload) {
 
 // --- Bootstrap ---
 
+function applyTheme(theme) {
+  const isLight = theme === 'light';
+  document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+  const label = document.getElementById('theme-toggle-label');
+  if (label) label.textContent = isLight ? 'Dark Mode' : 'Light Mode';
+  document.querySelector('.theme-icon-sun')?.classList.toggle('hidden', !isLight);
+  document.querySelector('.theme-icon-moon')?.classList.toggle('hidden', isLight);
+}
+
 async function bootstrap() {
+  const savedTheme = (() => {
+    try {
+      return localStorage.getItem('vdc_theme') || 'dark';
+    } catch {
+      return 'dark';
+    }
+  })();
+  applyTheme(savedTheme);
+
+  document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    applyTheme(next);
+    try {
+      localStorage.setItem('vdc_theme', next);
+    } catch {
+      // ignore storage errors
+    }
+  });
+
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });

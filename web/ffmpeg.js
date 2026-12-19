@@ -446,11 +446,16 @@ export function renderFfmpegView() {
         </div>
       </div>
 
-      <div class="form-actions" style="margin-top:18px;border-top:1px solid var(--border-subtle);padding-top:16px;">
+      <div class="form-actions" style="margin-top:18px;border-top:1px solid var(--border-subtle);padding-top:16px;flex-wrap:wrap;">
         <button class="btn btn-ghost" type="button" id="ff-open-out-btn">Open Output Folder</button>
-        <button class="btn btn-primary btn-lg" type="button" id="ff-run-btn" ${ffmpegState.submitting ? 'disabled' : ''}>
-          ${ffmpegState.submitting ? '<span class="spinner"></span> Starting…' : 'Start Processing'}
-        </button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-lg" type="button" id="ff-queue-btn" ${ffmpegState.submitting ? 'disabled' : ''}>
+            Add to Queue
+          </button>
+          <button class="btn btn-primary btn-lg" type="button" id="ff-run-btn" ${ffmpegState.submitting ? 'disabled' : ''}>
+            ${ffmpegState.submitting ? '<span class="spinner"></span> Starting…' : 'Start Processing'}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -776,7 +781,7 @@ function bindFfmpegEvents(container) {
     openPathInExplorer(job?.output_path || job?.output_dir || ffmpegState.outputDir || state.config.output_dir);
   });
 
-  container.querySelector('#ff-run-btn')?.addEventListener('click', async () => {
+  const submitFfmpeg = async (startImmediately) => {
     if (ffmpegState.files.length === 0) {
       showToast('Add a media file first.', 'warning');
       return;
@@ -791,6 +796,7 @@ function bindFfmpegEvents(container) {
       inputs: ffmpegState.files.map((f) => f.path),
       output_dir: ffmpegState.outputDir.trim() || state.config.output_dir || '',
       output_name: ffmpegState.outputName.trim(),
+      start_immediately: startImmediately,
       options: {
         format: ffmpegState.options.format,
         start: ffmpegState.options.start.trim(),
@@ -812,14 +818,20 @@ function bindFfmpegEvents(container) {
         ffmpegState.activeJob = res.job;
         ffmpegState.activeLogs = Array.isArray(res.job.logs) ? [...res.job.logs] : [];
       }
-      showToast('Processing started!', 'success');
+      showToast(
+        startImmediately ? 'Processing started!' : 'Added to Queue! Open Downloads & Queue to start all at once.',
+        'success'
+      );
     } catch (err) {
       showToast(`Could not start: ${err.message}`, 'error');
     } finally {
       ffmpegState.submitting = false;
       renderFfmpegView();
     }
-  });
+  };
+
+  container.querySelector('#ff-run-btn')?.addEventListener('click', () => submitFfmpeg(true));
+  container.querySelector('#ff-queue-btn')?.addEventListener('click', () => submitFfmpeg(false));
 }
 
 export function onFfmpegJobUpdate(job) {

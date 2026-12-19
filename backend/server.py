@@ -325,6 +325,11 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
+            if path == "/api/jobs/start-queue":
+                started = self.ctx.jobs.start_queue()
+                self._send_json(HTTPStatus.OK, {"started": started, "count": len(started)})
+                return
+
             m_cancel = _JOB_CANCEL_RE.match(path)
             if m_cancel:
                 job = self.ctx.jobs.cancel_job(m_cancel.group(1))
@@ -448,7 +453,23 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
         embed_subs = bool(body.get("embed_subs", False))
         allow_playlist = bool(body.get("allow_playlist", False))
         playlist_items = normalize_playlist_items(body.get("playlist_items"))
+        start_immediately = bool(body.get("start_immediately", True))
         output_dir = self.ctx.config.resolve_output_dir(body.get("output_dir"))
+
+        raw_post = body.get("post_convert")
+        pc_preset = ""
+        pc_options: dict[str, Any] = {}
+        if isinstance(raw_post, dict):
+            cand = str(raw_post.get("preset") or "").strip().lower()
+            if cand and cand != "none":
+                if cand not in FFMPEG_PRESETS or cand == "merge":
+                    raise ValueError(f"Unsupported post-download edit preset: {cand}")
+                if not resolve_executable("ffmpeg", self.ctx.config):
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, tool_missing_error("ffmpeg"))
+                    return
+                pc_preset = cand
+                raw_opts = raw_post.get("options")
+                pc_options = dict(raw_opts) if isinstance(raw_opts, dict) else {}
 
         raw_hints = body.get("hints") if isinstance(body.get("hints"), dict) else {}
 
@@ -462,17 +483,9 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                 "title": str(h.get("title") or "")[:300],
             }
 
-        created: list[dict[str, Any]] = []
-        for url in urls:
-            if not re.match(r"^https?://", url, re.IGNORECASE):
-                raise ValueError(f"Invalid URL (must start with http:// or https://): {url}")
-            job = self.ctx.jobs.submit(
-                tool="ytdlp",
-                kind="download",
-                title=url,
-                output_dir=str(output_dir),
-                meta={"url": url, "preset": preset},
-                runner=lambda ctx, u=url, hn=_hints_for(url): run_download_job(
+        def _make_runner(u: str, hn: dict[str, str]):
+            def _runner(ctx) -> str:
+                downloaded = run_download_job(
                     ctx,
                     self.ctx.config,
                     url=u,
@@ -486,7 +499,42 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                     playlist_items=playlist_items or None,
                     output_dir=output_dir,
                     hints=hn,
-                ),
+                )
+                if not pc_preset or ctx.is_cancelled():
+                    return downloaded
+                dl_path = Path(downloaded) if downloaded else None
+                if not dl_path or not dl_path.is_file():
+                    ctx.log(f"Skipping post-download edit ({pc_preset}): downloaded item is not a single file.")
+                    return downloaded
+                ctx.log(f"Starting post-download edit ({pc_preset}) on {dl_path.name}...")
+                ctx.update(progress=0.0, speed="", eta="", meta_patch={"stage": "converting"})
+                return run_ffmpeg_job(
+                    ctx,
+                    self.ctx.config,
+                    preset=pc_preset,
+                    inputs=[str(dl_path)],
+                    output_dir=output_dir,
+                    output_name="",
+                    options=pc_options,
+                )
+
+            return _runner
+
+        created: list[dict[str, Any]] = []
+        for url in urls:
+            if not re.match(r"^https?://", url, re.IGNORECASE):
+                raise ValueError(f"Invalid URL (must start with http:// or https://): {url}")
+            job_meta: dict[str, Any] = {"url": url, "preset": preset}
+            if pc_preset:
+                job_meta["post_convert"] = pc_preset
+            job = self.ctx.jobs.submit(
+                tool="ytdlp",
+                kind="download",
+                title=url,
+                output_dir=str(output_dir),
+                meta=job_meta,
+                start_immediately=start_immediately,
+                runner=_make_runner(url, _hints_for(url)),
             )
             created.append(job)
 
@@ -598,6 +646,7 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
         output_name = str(body.get("output_name") or "").strip()
         options = body.get("options") if isinstance(body.get("options"), dict) else {}
 
+        start_immediately = bool(body.get("start_immediately", True))
         primary_name = Path(inputs[0]).name
         title = f"{preset}: {primary_name}" if preset != "merge" else f"merge: {len(inputs)} files"
 
@@ -607,6 +656,7 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
             title=title,
             output_dir=str(output_dir),
             meta={"preset": preset, "inputs": inputs},
+            start_immediately=start_immediately,
             runner=lambda ctx: run_ffmpeg_job(
                 ctx,
                 self.ctx.config,

@@ -153,6 +153,7 @@ class JobManager:
         self._order: list[str] = []  # newest first
         self._cancel_flags: set[str] = set()
         self._procs: dict[str, subprocess.Popen[Any]] = {}
+        self._pending_runners: dict[str, JobRunner] = {}
         self._last_emit: dict[str, float] = {}
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="media-job")
         self._shutting_down = False
@@ -189,8 +190,12 @@ class JobManager:
         output_dir: str,
         runner: JobRunner,
         meta: dict[str, Any] | None = None,
+        start_immediately: bool = True,
     ) -> dict[str, Any]:
         job_id = str(uuid.uuid4())
+        job_meta = dict(meta or {})
+        if not start_immediately:
+            job_meta["staged"] = True
         job: dict[str, Any] = {
             "id": job_id,
             "tool": tool,
@@ -207,15 +212,39 @@ class JobManager:
             "created_at": utc_now_iso(),
             "started_at": None,
             "finished_at": None,
-            "meta": dict(meta or {}),
+            "meta": job_meta,
         }
         with self._lock:
             self._jobs[job_id] = job
             self._order.insert(0, job_id)
+            if not start_immediately:
+                self._pending_runners[job_id] = runner
             snap = self._snapshot_locked(job_id)
         self._emit_job(job_id, force=True)
-        self._executor.submit(self._run_job, job_id, runner)
+        if start_immediately:
+            self._executor.submit(self._run_job, job_id, runner)
         return snap or job
+
+    def start_queue(self) -> list[str]:
+        """Start all staged (held) queued jobs in FIFO creation order."""
+        to_start: list[tuple[str, JobRunner]] = []
+        with self._lock:
+            # _order is newest-first; iterate reversed so earlier additions start first.
+            for job_id in reversed(self._order):
+                runner = self._pending_runners.pop(job_id, None)
+                if runner is None:
+                    continue
+                job = self._jobs.get(job_id)
+                if not job or job["status"] != "queued" or job_id in self._cancel_flags:
+                    continue
+                job["meta"].pop("staged", None)
+                to_start.append((job_id, runner))
+        started_ids: list[str] = []
+        for job_id, runner in to_start:
+            self._emit_job(job_id, force=True)
+            self._executor.submit(self._run_job, job_id, runner)
+            started_ids.append(job_id)
+        return started_ids
 
     def _run_job(self, job_id: str, runner: JobRunner) -> None:
         with self._lock:
@@ -361,6 +390,7 @@ class JobManager:
             if job["status"] in TERMINAL_STATUSES:
                 return self._snapshot_locked(job_id, include_logs=True)
             self._cancel_flags.add(job_id)
+            self._pending_runners.pop(job_id, None)
             proc = self._procs.get(job_id)
             status = job["status"]
             if status == "queued":
@@ -382,6 +412,7 @@ class JobManager:
             if job["status"] not in TERMINAL_STATUSES:
                 return False, "ACTIVE"
             self._jobs.pop(job_id, None)
+            self._pending_runners.pop(job_id, None)
             self._cancel_flags.discard(job_id)
             self._last_emit.pop(job_id, None)
             if job_id in self._order:

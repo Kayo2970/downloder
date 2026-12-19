@@ -32,6 +32,16 @@ const QUALITY_CARDS = [
   { id: 'audio_flac', label: 'Audio — FLAC', sub: 'Lossless studio quality' },
 ];
 
+const POST_EDIT_PRESETS = [
+  { id: 'none', label: 'None (keep as downloaded)' },
+  { id: 'trim', label: 'Trim / Cut segment' },
+  { id: 'convert', label: 'Convert format' },
+  { id: 'compress', label: 'Shrink file size' },
+  { id: 'extract_audio', label: 'Extract audio track' },
+  { id: 'mute', label: 'Remove audio (mute)' },
+  { id: 'gif', label: 'Create GIF' },
+];
+
 const ytdlpState = {
   urlsText: '',
   preset: 'best_mp4',
@@ -48,6 +58,17 @@ const ytdlpState = {
   submitting: false,
   advancedOpen: false,
   selectedIndices: new Set(),
+  postEdit: {
+    preset: 'none',
+    start: '',
+    end: '',
+    format: 'mp4',
+    crf: 25,
+    resolution: 'original',
+    audio_format: 'mp3',
+    gif_fps: 12,
+    gif_width: 480,
+  },
   playlistFilter: '',
 };
 
@@ -471,18 +492,140 @@ export function renderYtdlpView() {
 
       <div style="height:14px;"></div>
 
+      ${renderPostEditSection()}
+
+      <div style="height:14px;"></div>
+
       ${renderAdvancedSection()}
 
-      <div class="form-actions" style="margin-top:18px;border-top:1px solid var(--border-subtle);padding-top:16px;">
+      <div class="form-actions" style="margin-top:18px;border-top:1px solid var(--border-subtle);padding-top:16px;flex-wrap:wrap;">
         <button class="btn btn-ghost" type="button" id="ytdlp-view-queue-btn">View Queue</button>
-        <button class="btn btn-primary btn-lg" type="button" id="ytdlp-download-btn" ${isDownloadDisabled() ? 'disabled' : ''}>
-          ${ytdlpState.submitting ? '<span class="spinner"></span> Starting…' : escapeHtml(dlLabel)}
-        </button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-lg" type="button" id="ytdlp-queue-btn" ${isDownloadDisabled() ? 'disabled' : ''}>
+            Add to Queue
+          </button>
+          <button class="btn btn-primary btn-lg" type="button" id="ytdlp-download-btn" ${isDownloadDisabled() ? 'disabled' : ''}>
+            ${ytdlpState.submitting ? '<span class="spinner"></span> Starting…' : escapeHtml(dlLabel)}
+          </button>
+        </div>
       </div>
     </div>
   `;
 
   bindYtdlpEvents(container);
+}
+
+function renderPostEditSection() {
+  const pe = ytdlpState.postEdit;
+  const ffmpegMissing = state.tools.ffmpeg && !state.tools.ffmpeg.found;
+  let extra = '';
+
+  if (pe.preset === 'trim') {
+    extra = `
+      <div class="post-edit-grid">
+        <div class="field">
+          <label class="field-label" for="yt-pe-start">Start time</label>
+          <input class="input input-mono" id="yt-pe-start" type="text" placeholder="00:00:10" value="${escapeHtml(pe.start)}" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-end">End time</label>
+          <input class="input input-mono" id="yt-pe-end" type="text" placeholder="00:01:00" value="${escapeHtml(pe.end)}" />
+        </div>
+      </div>
+      <div class="field-hint">Only this segment will be kept right after download completes.</div>
+    `;
+  } else if (pe.preset === 'convert') {
+    extra = `
+      <div class="field" style="max-width:240px;">
+        <label class="field-label" for="yt-pe-format">Target format</label>
+        <select class="select" id="yt-pe-format">
+          ${['mp4', 'mkv', 'webm', 'mov', 'mp3', 'm4a', 'wav', 'flac', 'aac'].map(
+            (f) => `<option value="${f}" ${pe.format === f ? 'selected' : ''}>${f.toUpperCase()}</option>`
+          ).join('')}
+        </select>
+      </div>
+    `;
+  } else if (pe.preset === 'compress') {
+    extra = `
+      <div class="post-edit-grid">
+        <div class="field">
+          <label class="field-label" for="yt-pe-crf">Quality</label>
+          <select class="select" id="yt-pe-crf">
+            <option value="20" ${Number(pe.crf) <= 21 ? 'selected' : ''}>High Quality</option>
+            <option value="25" ${Number(pe.crf) > 21 && Number(pe.crf) <= 27 ? 'selected' : ''}>Balanced</option>
+            <option value="30" ${Number(pe.crf) > 27 ? 'selected' : ''}>Small File</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-res">Resolution</label>
+          <select class="select" id="yt-pe-res">
+            ${[['original', 'Original'], ['1080p', '1080p Full HD'], ['720p', '720p HD'], ['480p', '480p SD']].map(
+              ([val, lbl]) => `<option value="${val}" ${pe.resolution === val ? 'selected' : ''}>${lbl}</option>`
+            ).join('')}
+          </select>
+        </div>
+      </div>
+    `;
+  } else if (pe.preset === 'extract_audio') {
+    extra = `
+      <div class="post-edit-grid">
+        <div class="field">
+          <label class="field-label" for="yt-pe-audio-fmt">Audio format</label>
+          <select class="select" id="yt-pe-audio-fmt">
+            ${['mp3', 'm4a', 'wav', 'flac', 'aac'].map(
+              (f) => `<option value="${f}" ${pe.audio_format === f ? 'selected' : ''}>${f.toUpperCase()}</option>`
+            ).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-start">Start (optional)</label>
+          <input class="input input-mono" id="yt-pe-start" type="text" placeholder="00:00:00" value="${escapeHtml(pe.start)}" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-end">End (optional)</label>
+          <input class="input input-mono" id="yt-pe-end" type="text" placeholder="End" value="${escapeHtml(pe.end)}" />
+        </div>
+      </div>
+    `;
+  } else if (pe.preset === 'mute') {
+    extra = `<div class="field-hint">Removes all audio immediately after downloading, keeping original video quality.</div>`;
+  } else if (pe.preset === 'gif') {
+    extra = `
+      <div class="post-edit-grid">
+        <div class="field">
+          <label class="field-label" for="yt-pe-start">Start time</label>
+          <input class="input input-mono" id="yt-pe-start" type="text" placeholder="00:00:00" value="${escapeHtml(pe.start)}" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-end">End time</label>
+          <input class="input input-mono" id="yt-pe-end" type="text" placeholder="00:00:08" value="${escapeHtml(pe.end)}" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-gif-fps">FPS</label>
+          <input class="input input-mono" id="yt-pe-gif-fps" type="number" min="4" max="30" value="${escapeHtml(pe.gif_fps)}" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="yt-pe-gif-width">Width (px)</label>
+          <input class="input input-mono" id="yt-pe-gif-width" type="number" min="120" max="1280" step="20" value="${escapeHtml(pe.gif_width)}" />
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="post-edit-box">
+      <div class="field" style="max-width:320px;">
+        <label class="field-label" for="yt-pe-preset">Edit / Convert after download</label>
+        <select class="select" id="yt-pe-preset">
+          ${POST_EDIT_PRESETS.map(
+            (p) => `<option value="${p.id}" ${pe.preset === p.id ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+          ).join('')}
+        </select>
+      </div>
+      ${extra}
+      ${pe.preset !== 'none' && ffmpegMissing ? '<div class="field-hint" style="color:var(--warning);">Converter engine is required for post-download edits. Install it from Updates &amp; Setup.</div>' : ''}
+    </div>
+  `;
 }
 
 let probeSeq = 0;
@@ -783,7 +926,36 @@ function bindYtdlpEvents(container) {
     switchView('queue');
   });
 
-  container.querySelector('#ytdlp-download-btn')?.addEventListener('click', async () => {
+  container.querySelector('#yt-pe-preset')?.addEventListener('change', (e) => {
+    ytdlpState.postEdit.preset = e.target.value;
+    renderYtdlpView();
+  });
+  container.querySelector('#yt-pe-start')?.addEventListener('input', (e) => {
+    ytdlpState.postEdit.start = e.target.value;
+  });
+  container.querySelector('#yt-pe-end')?.addEventListener('input', (e) => {
+    ytdlpState.postEdit.end = e.target.value;
+  });
+  container.querySelector('#yt-pe-format')?.addEventListener('change', (e) => {
+    ytdlpState.postEdit.format = e.target.value;
+  });
+  container.querySelector('#yt-pe-crf')?.addEventListener('change', (e) => {
+    ytdlpState.postEdit.crf = Number(e.target.value) || 25;
+  });
+  container.querySelector('#yt-pe-res')?.addEventListener('change', (e) => {
+    ytdlpState.postEdit.resolution = e.target.value;
+  });
+  container.querySelector('#yt-pe-audio-fmt')?.addEventListener('change', (e) => {
+    ytdlpState.postEdit.audio_format = e.target.value;
+  });
+  container.querySelector('#yt-pe-gif-fps')?.addEventListener('input', (e) => {
+    ytdlpState.postEdit.gif_fps = Number(e.target.value) || 12;
+  });
+  container.querySelector('#yt-pe-gif-width')?.addEventListener('input', (e) => {
+    ytdlpState.postEdit.gif_width = Number(e.target.value) || 480;
+  });
+
+  const submitYtdlp = async (startImmediately) => {
     const urls = getUrlList();
     if (urls.length === 0) {
       showToast('Paste a link to download first.', 'warning');
@@ -805,8 +977,26 @@ function bindYtdlpEvents(container) {
       subtitle_langs: ytdlpState.subtitleLangs.trim() || 'en',
       embed_subs: ytdlpState.subtitles && ytdlpState.embedSubs,
       allow_playlist: ytdlpState.allowPlaylist,
+      start_immediately: startImmediately,
       output_dir: ytdlpState.outputDir.trim() || state.config.output_dir || '',
     };
+
+    if (ytdlpState.postEdit.preset !== 'none') {
+      const pe = ytdlpState.postEdit;
+      payload.post_convert = {
+        preset: pe.preset,
+        options: {
+          start: pe.start.trim(),
+          end: pe.end.trim(),
+          format: pe.format,
+          crf: Number(pe.crf) || 25,
+          resolution: pe.resolution,
+          audio_format: pe.audio_format,
+          gif_fps: Number(pe.gif_fps) || 12,
+          gif_width: Number(pe.gif_width) || 480,
+        },
+      };
+    }
 
     if (entries.length > 0 && ytdlpState.selectedIndices.size < entries.length) {
       payload.playlist_items = Array.from(ytdlpState.selectedIndices).sort((a, b) => a - b);
@@ -822,17 +1012,23 @@ function bindYtdlpEvents(container) {
     renderYtdlpView();
     try {
       const res = await api.ytdlpDownload(payload);
-      // The lower-right tray ("On it — downloading…") takes over from here; stay on this page.
       const count = Array.isArray(res?.jobs) ? res.jobs.length : urls.length;
-      (res?.jobs || []).forEach(trayJobUpdate);
-      showToast(`Started ${count} download${count === 1 ? '' : 's'}.`, 'success');
+      if (startImmediately) {
+        (res?.jobs || []).forEach(trayJobUpdate);
+        showToast(`Started ${count} download${count === 1 ? '' : 's'}.`, 'success');
+      } else {
+        showToast(`Added ${count} item${count === 1 ? '' : 's'} to Queue! Start all from Downloads & Queue.`, 'success');
+      }
     } catch (err) {
       showToast(`Could not start download: ${err.message}`, 'error');
     } finally {
       ytdlpState.submitting = false;
       renderYtdlpView();
     }
-  });
+  };
+
+  container.querySelector('#ytdlp-download-btn')?.addEventListener('click', () => submitYtdlp(true));
+  container.querySelector('#ytdlp-queue-btn')?.addEventListener('click', () => submitYtdlp(false));
 }
 
 export function onYtdlpConfigOrToolsChange() {
