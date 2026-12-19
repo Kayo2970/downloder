@@ -1,6 +1,8 @@
 /**
  * app.js — Shared app state, safe escaping helpers, navigation, toasts,
- *          Queue & History view, SSE live updates, and bootstrap.
+ *          Downloads & Queue view, one-click tool install trigger,
+ *          seamless GitHub auto-update check & "While you were away" modal,
+ *          SSE live updates, and bootstrap.
  */
 
 import { api, createEventStream } from './api.js';
@@ -14,11 +16,21 @@ export const state = {
     ytdlp_path: '',
     ffmpeg_path: '',
     ffprobe_path: '',
+    auto_update: true,
   },
   tools: {
     ytdlp: null,
     ffmpeg: null,
     ffprobe: null,
+  },
+  wingetAvailable: false,
+  installingTools: {}, // { ffmpeg?: { jobId, status, progress, error }, 'yt-dlp'?: ... }
+  updates: {
+    checking: false,
+    applying: false,
+    updateJobIds: new Set(),
+    data: null, // payload from /api/updates/check
+    pendingWhatsNew: [],
   },
   jobs: [],
   history: [],
@@ -30,20 +42,20 @@ export const state = {
 
 const VIEW_META = {
   ytdlp: {
-    title: 'yt-dlp Downloader',
-    subtitle: 'Fetch metadata, choose formats, and download videos or audio.',
+    title: 'Video Downloader',
+    subtitle: 'Paste a link to automatically preview details, pick quality, and download.',
   },
   ffmpeg: {
-    title: 'FFmpeg Studio',
-    subtitle: 'Inspect media files, convert formats, trim, compress, extract audio, create GIFs, or merge.',
+    title: 'Video Converter',
+    subtitle: 'Convert, trim, shrink, extract audio, remove sound, make GIFs, or combine clips.',
   },
   queue: {
-    title: 'Queue & History',
-    subtitle: 'Monitor live download and conversion jobs, view logs, and manage past runs.',
+    title: 'Downloads & Queue',
+    subtitle: 'Track live downloads, conversions, and automatic updates.',
   },
   tooling: {
-    title: 'Setup / Tools',
-    subtitle: 'Detect binaries, configure custom paths, and set your default output folder.',
+    title: 'Updates & Setup',
+    subtitle: 'Automatic updates from official GitHub releases, system status, and save folder.',
   },
 };
 
@@ -179,16 +191,203 @@ export function switchView(viewName) {
   }
 }
 
-// --- Sidebar Tool Pills & SSE Indicator ---
+// --- Updating Banner & "While you were away" Modal ---
+
+function updateBannerVisibility() {
+  const banner = document.getElementById('update-banner');
+  if (!banner) return;
+  banner.classList.toggle('hidden', !state.updates.applying);
+}
+
+function parseSummaryBullets(summary) {
+  if (!summary) return ['Bug fixes and improvements from the official release.'];
+  const lines = String(summary)
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^[-*•]\s*/, '').replace(/^#+\s*/, ''))
+    .filter((l) => l.length > 0 && !l.startsWith('http'));
+  const clean = lines.slice(0, 4).map((l) => (l.length > 160 ? `${l.slice(0, 157)}…` : l));
+  return clean.length > 0 ? clean : ['Latest improvements and fixes from the official release.'];
+}
+
+export function showWhatsNewModal(items) {
+  const list = Array.isArray(items) ? items : state.updates.pendingWhatsNew;
+  if (!list || list.length === 0) return;
+
+  const modal = document.getElementById('whats-new-modal');
+  const body = document.getElementById('whats-new-body');
+  if (!modal || !body) return;
+
+  body.innerHTML = list.map((item) => {
+    const label = item.label || (item.tool === 'ffmpeg' ? 'Video Converter engine' : 'Video Downloader engine');
+    const oldV = item.old_version ? `v${item.old_version}` : 'previous';
+    const newV = item.new_version ? `v${item.new_version}` : 'latest';
+    const bullets = parseSummaryBullets(item.summary);
+    const notesUrl = safeUrl(item.notes_url);
+
+    return `
+      <div class="whats-new-item">
+        <div class="whats-new-item-top">
+          <span class="whats-new-name">${escapeHtml(label)}</span>
+          <span class="chip chip-success">${escapeHtml(oldV)} → ${escapeHtml(newV)}</span>
+        </div>
+        <ul class="whats-new-bullets">
+          ${bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+        </ul>
+        ${notesUrl ? `<a class="inline-link" style="font-size:12px;" href="${escapeHtml(notesUrl)}" target="_blank" rel="noopener noreferrer">Read release notes on GitHub</a>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  modal.classList.remove('hidden');
+}
+
+function hideWhatsNewModal() {
+  const modal = document.getElementById('whats-new-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+export async function runUpdateCheck(force = false, allowAutoApply = false) {
+  if (state.updates.checking) return state.updates.data;
+  state.updates.checking = true;
+  if (state.activeView === 'tooling') renderToolingView();
+
+  try {
+    const res = await api.checkUpdates(force);
+    state.updates.data = res;
+    if (typeof res?.auto_update === 'boolean') {
+      state.config.auto_update = res.auto_update;
+    }
+    const pending = Array.isArray(res?.pending_whats_new) ? res.pending_whats_new : [];
+    state.updates.pendingWhatsNew = pending;
+    if (pending.length > 0) {
+      showWhatsNewModal(pending);
+    }
+
+    // Automatically apply updates if enabled and installed components have updates
+    if (allowAutoApply && state.config.auto_update) {
+      const toolsObj = res?.tools || {};
+      const updatable = [];
+      if (toolsObj.ytdlp?.installed && toolsObj.ytdlp?.update_available) updatable.push('yt-dlp');
+      if (toolsObj.ffmpeg?.installed && toolsObj.ffmpeg?.update_available) updatable.push('ffmpeg');
+      if (updatable.length > 0) {
+        await triggerApplyUpdates(updatable, true);
+      }
+    }
+    return res;
+  } catch {
+    // Non-blocking: silently ignore offline check failures on startup
+    if (force) showToast('Could not reach GitHub right now. Try again later.', 'warning');
+    return null;
+  } finally {
+    state.updates.checking = false;
+    if (state.activeView === 'tooling') renderToolingView();
+  }
+}
+
+export async function triggerApplyUpdates(tools = undefined, silent = false) {
+  if (state.updates.applying) return;
+  state.updates.applying = true;
+  updateBannerVisibility();
+  if (state.activeView === 'tooling') renderToolingView();
+
+  try {
+    const res = await api.applyUpdates(tools);
+    const jobs = Array.isArray(res?.jobs) ? res.jobs : [];
+    if (jobs.length === 0) {
+      state.updates.applying = false;
+      updateBannerVisibility();
+      if (!silent) showToast(res?.message || 'Everything is already up to date!', 'success');
+      if (state.activeView === 'tooling') renderToolingView();
+      return;
+    }
+    state.updates.updateJobIds = new Set(jobs.map((j) => j.id).filter(Boolean));
+    if (!silent) showToast('Updating software from official GitHub sources…', 'info');
+  } catch (err) {
+    state.updates.applying = false;
+    updateBannerVisibility();
+    if (!silent) showToast(`Update could not start: ${err.message}`, 'error');
+    if (state.activeView === 'tooling') renderToolingView();
+  }
+}
+
+// --- Tool Status & One-Click Install ---
+
+export function applyToolsPayload(data) {
+  if (!data) return;
+  state.tools = {
+    ytdlp: data.ytdlp || null,
+    ffmpeg: data.ffmpeg || null,
+    ffprobe: data.ffprobe || null,
+  };
+  if (typeof data.winget_available === 'boolean') {
+    state.wingetAvailable = data.winget_available;
+  }
+
+  if (state.tools.ffmpeg?.found && state.installingTools.ffmpeg) {
+    delete state.installingTools.ffmpeg;
+    showToast('Converter engine installed and ready to use!', 'success', 5000);
+  }
+  if (state.tools.ytdlp?.found && state.installingTools['yt-dlp']) {
+    delete state.installingTools['yt-dlp'];
+    showToast('Downloader engine installed and ready to use!', 'success', 5000);
+  }
+
+  updateToolPills();
+  renderToolingView();
+}
+
+export function isToolInstalling(toolName) {
+  const entry = state.installingTools[toolName];
+  return Boolean(entry && (entry.status === 'starting' || entry.status === 'queued' || entry.status === 'running'));
+}
+
+export async function triggerToolInstall(toolName = 'ffmpeg') {
+  if (isToolInstalling(toolName)) return;
+
+  state.installingTools[toolName] = {
+    jobId: null,
+    status: 'starting',
+    progress: 0,
+    error: null,
+  };
+  updateToolPills();
+  renderToolingView();
+
+  try {
+    const res = await api.installTool(toolName);
+    const job = res?.job || null;
+    state.installingTools[toolName] = {
+      jobId: job?.id || null,
+      status: job?.status || 'queued',
+      progress: Number(job?.progress) || 5,
+      error: null,
+    };
+    const friendly = toolName === 'ffmpeg' ? 'Converter engine' : 'Downloader engine';
+    showToast(`Installing ${friendly} automatically…`, 'info', 4500);
+    updateToolPills();
+    renderToolingView();
+  } catch (err) {
+    delete state.installingTools[toolName];
+    showToast(`Auto-install could not start: ${err.message}`, 'error', 5500);
+    updateToolPills();
+    renderToolingView();
+  }
+}
 
 export function updateToolPills() {
   const pillYtdlp = document.getElementById('pill-ytdlp');
   const pillFfmpeg = document.getElementById('pill-ffmpeg');
 
-  const applyPill = (el, info, fallbackLabel) => {
+  const applyPill = (el, info, installKey, friendlyLabel) => {
     if (!el) return;
     const dot = el.querySelector('.status-dot');
     const stateEl = el.querySelector('.tool-pill-state');
+    if (isToolInstalling(installKey)) {
+      dot.className = 'status-dot dot-warn';
+      stateEl.textContent = 'Installing…';
+      el.title = `Installing ${friendlyLabel}…`;
+      return;
+    }
     if (!info) {
       dot.className = 'status-dot dot-pending';
       stateEl.textContent = 'Checking…';
@@ -196,18 +395,18 @@ export function updateToolPills() {
     }
     if (info.found) {
       dot.className = 'status-dot dot-ok';
-      stateEl.textContent = info.version ? `v${info.version}` : 'Ready';
+      stateEl.textContent = 'Ready';
     } else {
       dot.className = 'status-dot dot-err';
-      stateEl.textContent = 'Missing';
+      stateEl.textContent = 'Not installed';
     }
     el.title = info.found
-      ? `${fallbackLabel}: ${info.path || 'found'}`
-      : `${fallbackLabel} missing — click to configure`;
+      ? `${friendlyLabel} is ready`
+      : `${friendlyLabel} is not installed — click to install`;
   };
 
-  applyPill(pillYtdlp, state.tools.ytdlp, 'yt-dlp');
-  applyPill(pillFfmpeg, state.tools.ffmpeg, 'FFmpeg');
+  applyPill(pillYtdlp, state.tools.ytdlp, 'yt-dlp', 'Downloader');
+  applyPill(pillFfmpeg, state.tools.ffmpeg, 'ffmpeg', 'Converter');
 
   onYtdlpConfigOrToolsChange();
   onFfmpegConfigOrToolsChange();
@@ -247,16 +446,10 @@ function updateQueueBadge() {
 export async function refreshToolsStatus(force = false) {
   try {
     const data = force ? await api.refreshTools() : await api.getToolsStatus();
-    state.tools = {
-      ytdlp: data.ytdlp || null,
-      ffmpeg: data.ffmpeg || null,
-      ffprobe: data.ffprobe || null,
-    };
-    updateToolPills();
-    renderToolingView();
+    applyToolsPayload(data);
     return state.tools;
   } catch (err) {
-    showToast(`Failed to detect tools: ${err.message}`, 'error');
+    showToast(`Failed to check status: ${err.message}`, 'error');
     return state.tools;
   }
 }
@@ -269,7 +462,7 @@ export async function loadConfig() {
     onFfmpegConfigOrToolsChange();
     renderToolingView();
   } catch (err) {
-    showToast(`Failed to load config: ${err.message}`, 'error');
+    showToast(`Failed to load preferences: ${err.message}`, 'error');
   }
 }
 
@@ -307,7 +500,7 @@ export async function openPathInExplorer(path) {
   }
 }
 
-// --- Queue & History View ---
+// --- Downloads & Queue View ---
 
 function renderJobCard(job, isHistory = false) {
   const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
@@ -316,7 +509,11 @@ function renderJobCard(job, isHistory = false) {
   const canCancel = !isHistory && (job.status === 'queued' || job.status === 'running');
   const canDelete = !isHistory && !canCancel;
   const openTarget = job.output_path || job.output_dir || '';
-  const toolLabel = job.tool === 'ffmpeg' ? 'FFmpeg' : 'yt-dlp';
+  const toolLabel = job.tool === 'ffmpeg'
+    ? 'Converter'
+    : (job.tool === 'installer' || job.tool === 'updater')
+      ? 'Update'
+      : 'Downloader';
   const speedEta = [
     job.speed ? `${job.speed}` : '',
     job.eta ? `ETA ${job.eta}` : '',
@@ -329,10 +526,10 @@ function renderJobCard(job, isHistory = false) {
           <div class="job-title-row">
             <span class="chip">${escapeHtml(toolLabel)}</span>
             <span class="chip ${statusChipClass(job.status)}">${escapeHtml(job.status)}</span>
-            <span class="job-title">${escapeHtml(job.title || job.kind || 'Job')}</span>
+            <span class="job-title">${escapeHtml(job.title || job.kind || 'Task')}</span>
           </div>
           <div class="job-meta">
-            ${job.kind ? `<span>Preset: ${escapeHtml(job.kind)}</span>` : ''}
+            ${job.kind ? `<span>${escapeHtml(job.kind)}</span>` : ''}
             ${job.created_at ? `<span>${escapeHtml(formatTimestamp(job.created_at))}</span>` : ''}
             ${speedEta ? `<span>${escapeHtml(speedEta)}</span>` : ''}
           </div>
@@ -408,10 +605,10 @@ export function renderQueueView() {
         ${isQueue
           ? (state.jobs.length
               ? state.jobs.map((j) => renderJobCard(j, false)).join('')
-              : '<div class="empty-state">No jobs in the queue yet. Start a download in yt-dlp Downloader or a task in FFmpeg Studio.</div>')
+              : '<div class="empty-state">Your queue is empty. Paste a link in Video Downloader or drop a file in Video Converter.</div>')
           : (state.history.length
               ? state.history.map((h) => renderJobCard(h, true)).join('')
-              : '<div class="empty-state">No completed jobs in history yet.</div>')
+              : '<div class="empty-state">No past runs yet.</div>')
         }
       </div>
     </div>
@@ -428,9 +625,9 @@ export function renderQueueView() {
     try {
       await api.clearFinishedJobs();
       await loadJobs();
-      showToast('Finished jobs cleared.', 'success');
+      showToast('Finished items cleared.', 'success');
     } catch (err) {
-      showToast(`Failed to clear finished jobs: ${err.message}`, 'error');
+      showToast(`Failed to clear finished items: ${err.message}`, 'error');
     }
   });
 
@@ -467,7 +664,7 @@ export function renderQueueView() {
               if (hTarget && Array.isArray(res.job.logs)) hTarget.logs = res.job.logs;
             }
           } catch {
-            // History item may no longer be in active jobs map — keep existing logs
+            // History item may no longer be in active jobs map
           }
         }
         renderQueueView();
@@ -508,7 +705,6 @@ function upsertJob(job) {
   if (!job || !job.id) return;
   const idx = state.jobs.findIndex((j) => j.id === job.id);
   if (idx >= 0) {
-    // Preserve logs if the update event omits them
     const existingLogs = state.jobs[idx].logs || [];
     state.jobs[idx] = {
       ...state.jobs[idx],
@@ -518,6 +714,31 @@ function upsertJob(job) {
   } else {
     state.jobs.unshift({ ...job, logs: Array.isArray(job.logs) ? job.logs : [] });
   }
+
+  for (const [toolKey, entry] of Object.entries(state.installingTools)) {
+    if (entry.jobId && entry.jobId === job.id) {
+      entry.status = job.status;
+      entry.progress = Number(job.progress) || entry.progress;
+      entry.error = job.error || null;
+      if (job.status === 'failed' || job.status === 'cancelled') {
+        showToast(`${toolKey} install ${job.status}: ${job.error || 'See Queue logs for details.'}`, 'error', 6000);
+        delete state.installingTools[toolKey];
+      }
+      updateToolPills();
+      renderToolingView();
+    }
+  }
+
+  if (state.updates.updateJobIds.has(job.id) &&
+      (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled')) {
+    state.updates.updateJobIds.delete(job.id);
+    if (state.updates.updateJobIds.size === 0) {
+      state.updates.applying = false;
+      updateBannerVisibility();
+      if (state.activeView === 'tooling') renderToolingView();
+    }
+  }
+
   updateQueueBadge();
   onFfmpegJobUpdate(job);
 
@@ -548,10 +769,29 @@ function appendJobLog(payload) {
   }
 }
 
+function handleUpdatesEvent(payload) {
+  if (!payload) return;
+  const pending = Array.isArray(payload.pending_whats_new) ? payload.pending_whats_new : [];
+  if (pending.length > 0) {
+    state.updates.pendingWhatsNew = pending;
+    state.updates.applying = false;
+    updateBannerVisibility();
+    showWhatsNewModal(pending);
+  }
+  if (payload.tools) {
+    state.updates.data = {
+      ...(state.updates.data || {}),
+      tools: payload.tools,
+    };
+  }
+  if (state.activeView === 'tooling') {
+    renderToolingView();
+  }
+}
+
 // --- Bootstrap ---
 
 async function bootstrap() {
-  // Sidebar navigation
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
@@ -564,13 +804,21 @@ async function bootstrap() {
     openPathInExplorer(state.config.output_dir);
   });
 
-  // Initialize views
+  document.getElementById('whats-new-got-it')?.addEventListener('click', async () => {
+    hideWhatsNewModal();
+    state.updates.pendingWhatsNew = [];
+    try {
+      await api.acknowledgeUpdates();
+    } catch {
+      // ignore acknowledge errors
+    }
+  });
+
   initYtdlpView();
   initFfmpegView();
   initToolingView();
   renderQueueView();
 
-  // Load initial data in parallel
   await Promise.all([
     loadConfig(),
     refreshToolsStatus(false),
@@ -578,7 +826,6 @@ async function bootstrap() {
     loadHistory(),
   ]);
 
-  // Connect SSE stream
   createEventStream({
     onJobUpdate: upsertJob,
     onJobLog: appendJobLog,
@@ -591,8 +838,17 @@ async function bootstrap() {
     onHistoryUpdate: () => {
       loadHistory();
     },
+    onToolsUpdate: (data) => {
+      applyToolsPayload(data);
+    },
+    onUpdatesEvent: handleUpdatesEvent,
     onConnectionChange: updateSseIndicator,
   });
+
+  // Non-blocking startup update check from official GitHub releases
+  setTimeout(() => {
+    runUpdateCheck(false, true);
+  }, 600);
 }
 
 document.addEventListener('DOMContentLoaded', bootstrap);

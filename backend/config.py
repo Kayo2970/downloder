@@ -18,7 +18,8 @@ HISTORY_FILE = DATA_DIR / "history.json"
 
 MAX_HISTORY_ITEMS = 200
 
-CONFIG_KEYS = ("output_dir", "ytdlp_path", "ffmpeg_path", "ffprobe_path")
+STR_CONFIG_KEYS = ("output_dir", "ytdlp_path", "ffmpeg_path", "ffprobe_path")
+BOOL_CONFIG_KEYS = ("auto_update",)
 
 
 def _default_output_dir() -> str:
@@ -29,12 +30,13 @@ def _default_output_dir() -> str:
     return str(home)
 
 
-def default_config() -> dict[str, str]:
+def default_config() -> dict[str, Any]:
     return {
         "output_dir": _default_output_dir(),
         "ytdlp_path": "",
         "ffmpeg_path": "",
         "ffprobe_path": "",
+        "auto_update": True,
     }
 
 
@@ -73,29 +75,33 @@ class ConfigStore:
         ensure_data_dirs()
         self._data = self._load()
 
-    def _load(self) -> dict[str, str]:
+    def _load(self) -> dict[str, Any]:
         cfg = default_config()
         if self._path.exists():
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
-                    for key in CONFIG_KEYS:
+                    for key in STR_CONFIG_KEYS:
                         val = raw.get(key)
                         if isinstance(val, str):
                             cfg[key] = val.strip()
+                    for key in BOOL_CONFIG_KEYS:
+                        val = raw.get(key)
+                        if isinstance(val, bool):
+                            cfg[key] = val
             except (OSError, json.JSONDecodeError):
                 pass
         return cfg
 
-    def get(self) -> dict[str, str]:
+    def get(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._data)
 
-    def update(self, patch: dict[str, Any]) -> dict[str, str]:
+    def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             if not isinstance(patch, dict):
                 raise ValueError("Config update body must be a JSON object.")
-            for key in CONFIG_KEYS:
+            for key in STR_CONFIG_KEYS:
                 if key in patch:
                     val = patch[key]
                     if val is None:
@@ -104,6 +110,13 @@ class ConfigStore:
                         self._data[key] = val.strip()
                     else:
                         raise ValueError(f"Field '{key}' must be a string.")
+            for key in BOOL_CONFIG_KEYS:
+                if key in patch:
+                    val = patch[key]
+                    if isinstance(val, bool):
+                        self._data[key] = val
+                    else:
+                        raise ValueError(f"Field '{key}' must be a boolean.")
             _atomic_write_json(self._path, self._data)
             return dict(self._data)
 

@@ -65,6 +65,18 @@ export const api = {
   // Tooling
   getToolsStatus: () => request('/api/tools/status'),
   refreshTools: () => request('/api/tools/refresh', { method: 'POST' }),
+  installTool: (tool) => request('/api/tools/install', { method: 'POST', body: { tool } }),
+
+  // Updates (official GitHub releases)
+  checkUpdates: (force = false) =>
+    request(force ? '/api/updates/check?force=1' : '/api/updates/check'),
+  applyUpdates: (tools = undefined) =>
+    request('/api/updates/apply', {
+      method: 'POST',
+      body: Array.isArray(tools) ? { tools } : {},
+    }),
+  acknowledgeUpdates: () =>
+    request('/api/updates/acknowledge', { method: 'POST', body: {} }),
 
   // Native Dialogs & Explorer
   pickFolder: (initial_dir = '') =>
@@ -116,6 +128,8 @@ export function createEventStream(handlers = {}) {
     onJobLog,
     onJobRemoved,
     onHistoryUpdate,
+    onToolsUpdate,
+    onUpdatesEvent,
     onConnectionChange,
   } = handlers;
 
@@ -182,6 +196,16 @@ export function createEventStream(handlers = {}) {
     es.addEventListener('history_update', (e) => {
       const data = parseJson(e.data);
       if (data) onHistoryUpdate?.(data);
+    });
+
+    es.addEventListener('tools_update', (e) => {
+      const data = parseJson(e.data);
+      if (data) onToolsUpdate?.(data);
+    });
+
+    es.addEventListener('updates_event', (e) => {
+      const data = parseJson(e.data);
+      if (data) onUpdatesEvent?.(data);
     });
   }
 

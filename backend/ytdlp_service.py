@@ -23,7 +23,8 @@ _ALREADY_RE = re.compile(r"\[download\]\s+(?P<path>.+?)\s+has already been downl
 _MERGER_RE = re.compile(r'\[Merger\]\s+Merging formats into\s+"(?P<path>.+)"')
 _EXTRACT_RE = re.compile(r"\[ExtractAudio\]\s+Destination:\s+(?P<path>.+)")
 
-ALLOWED_PRESETS = {"best_mp4", "audio_mp3", "audio_m4a", "audio_flac", "custom"}
+ALLOWED_PRESETS = {"best_mp4", "1080p", "720p", "480p", "audio_mp3", "audio_m4a", "audio_flac", "custom"}
+_HEIGHT_PRESETS = {"1080p": 1080, "720p": 720, "480p": 480}
 
 
 class ToolMissingError(RuntimeError):
@@ -216,6 +217,20 @@ def _build_download_args(
         else:
             warning = "FFmpeg not found: falling back to best single-file MP4 (no stream merging)."
             cmd.extend(["-f", "b[ext=mp4]/b"])
+    elif preset in _HEIGHT_PRESETS:
+        max_h = _HEIGHT_PRESETS[preset]
+        if ffmpeg:
+            cmd.extend(
+                [
+                    "-f",
+                    f"bv*[height<={max_h}][ext=mp4]+ba[ext=m4a]/b[height<={max_h}][ext=mp4]/bv*[height<={max_h}]+ba/b[height<={max_h}]/b",
+                    "--merge-output-format",
+                    "mp4",
+                ]
+            )
+        else:
+            warning = f"FFmpeg not found: selecting best single-file video up to {max_h}p."
+            cmd.extend(["-f", f"b[height<={max_h}][ext=mp4]/b[height<={max_h}]/b"])
     elif preset in {"audio_mp3", "audio_m4a", "audio_flac"}:
         if not ffmpeg:
             raise ToolMissingError(tool_missing_error("ffmpeg"))

@@ -24,7 +24,15 @@ from .ffmpeg_service import (
     save_upload_bytes,
 )
 from .jobs import EventBus, JobManager
-from .tooling import detect_all_tools, resolve_executable, tool_missing_error
+from .tooling import (
+    WINGET_PACKAGES,
+    detect_all_tools,
+    is_winget_available,
+    resolve_executable,
+    run_tool_install_job,
+    tool_missing_error,
+)
+from .updates_service import UpdatesService
 from .ytdlp_service import (
     ALLOWED_PRESETS as YTDLP_PRESETS,
     ToolMissingError,
@@ -64,6 +72,7 @@ class AppContext:
         self.history = HistoryStore()
         self.events = EventBus()
         self.jobs = JobManager(self.events, self.history, max_workers=3)
+        self.updates = UpdatesService(self.config, self.events, self.jobs)
 
     def shutdown(self) -> None:
         self.jobs.shutdown()
@@ -158,6 +167,12 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
             if path == "/api/tools/status":
                 self._send_json(HTTPStatus.OK, detect_all_tools(self.ctx.config))
                 return
+            if path == "/api/updates/check":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                force_raw = (qs.get("force") or ["0"])[0].lower()
+                force = force_raw in {"1", "true", "yes"}
+                self._send_json(HTTPStatus.OK, self.ctx.updates.check_updates(force=force))
+                return
             if path == "/api/jobs":
                 self._send_json(HTTPStatus.OK, {"jobs": self.ctx.jobs.list_jobs()})
                 return
@@ -204,6 +219,28 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/tools/refresh":
                 self._send_json(HTTPStatus.OK, detect_all_tools(self.ctx.config))
+                return
+
+            if path == "/api/tools/install":
+                self._handle_tools_install()
+                return
+
+            if path == "/api/updates/apply":
+                body = self._read_json()
+                raw_tools = body.get("tools")
+                requested: list[str] | None
+                if raw_tools is None:
+                    requested = None
+                elif isinstance(raw_tools, list):
+                    requested = [str(t) for t in raw_tools]
+                else:
+                    raise ValueError("Field 'tools' must be a list of tool names.")
+                status_code, payload = self.ctx.updates.apply_updates(requested)
+                self._send_json(status_code, payload)
+                return
+
+            if path == "/api/updates/acknowledge":
+                self._send_json(HTTPStatus.OK, self.ctx.updates.acknowledge())
                 return
 
             if path == "/api/dialogs/folder":
@@ -322,6 +359,34 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # Specialized handlers
     # ------------------------------------------------------------------
+
+    def _handle_tools_install(self) -> None:
+        body = self._read_json()
+        raw_tool = str(body.get("tool") or "").strip().lower()
+        if raw_tool == "ytdlp":
+            raw_tool = "yt-dlp"
+        if raw_tool not in WINGET_PACKAGES:
+            raise ValueError("Invalid tool name. Supported values: 'ffmpeg', 'yt-dlp'.")
+
+        pkg = WINGET_PACKAGES[raw_tool]
+        if not is_winget_available():
+            self._send_error_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                f"winget is not available on this system. Download {pkg['label']} manually from {pkg['download_url']}",
+                "WINGET_MISSING",
+                {"download_url": pkg["download_url"], "tool": raw_tool},
+            )
+            return
+
+        job = self.ctx.jobs.submit(
+            tool="system",
+            kind="install",
+            title=f"Install {pkg['label']}",
+            output_dir="",
+            meta={"tool": raw_tool, "package_id": pkg["id"]},
+            runner=lambda ctx, t=raw_tool: run_tool_install_job(ctx, t, self.ctx.config, self.ctx.events),
+        )
+        self._send_json(HTTPStatus.ACCEPTED, {"job": job})
 
     def _handle_ytdlp_download(self) -> None:
         if not resolve_executable("ytdlp", self.ctx.config):

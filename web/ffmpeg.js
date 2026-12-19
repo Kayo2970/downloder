@@ -1,7 +1,9 @@
 /**
- * ffmpeg.js — FFmpeg Studio view: drag-and-drop & native file picker,
- *             ffprobe summary, preset cards, dynamic option controls,
- *             run job, live log drawer, and open output folder.
+ * ffmpeg.js — Friendly FFmpeg Studio view:
+ *   - All 7 presets: convert, trim, compress, extract_audio, mute, gif, merge
+ *   - Plain-English labels & friendly quality choices (raw CRF tucked in Advanced)
+ *   - One-click automatic FFmpeg install banner when missing
+ *   - Drag-and-drop upload + native Windows file picker + ffprobe summary + live logs
  */
 
 import { api } from './api.js';
@@ -14,16 +16,24 @@ import {
   showToast,
   switchView,
   openPathInExplorer,
+  isToolInstalling,
+  triggerToolInstall,
 } from './app.js';
 
 const PRESETS = [
-  { id: 'convert', label: 'Convert', sub: 'MP4, MKV, WEBM, MP3…' },
-  { id: 'trim', label: 'Trim / Cut', sub: 'Start & end timestamps' },
-  { id: 'compress', label: 'Compress / Resize', sub: 'CRF & resolution' },
-  { id: 'extract_audio', label: 'Extract Audio', sub: 'MP3, M4A, WAV, FLAC' },
-  { id: 'mute', label: 'Mute / Strip Audio', sub: 'Fast video copy (-an)' },
-  { id: 'gif', label: 'GIF Maker', sub: 'FPS, width & range' },
-  { id: 'merge', label: 'Merge / Concat', sub: 'Combine 2+ files' },
+  { id: 'convert', label: 'Convert Format', sub: 'Save as MP4, MKV, MP3…' },
+  { id: 'trim', label: 'Trim / Cut', sub: 'Keep just the part you want' },
+  { id: 'compress', label: 'Shrink File Size', sub: 'Smaller file or resolution' },
+  { id: 'extract_audio', label: 'Extract Audio', sub: 'Turn video into MP3/WAV' },
+  { id: 'mute', label: 'Remove Audio', sub: 'Instant silent video copy' },
+  { id: 'gif', label: 'Create GIF', sub: 'Short looping animation' },
+  { id: 'merge', label: 'Combine Files', sub: 'Join 2 or more clips' },
+];
+
+const QUALITY_CHOICES = [
+  { id: 'high', label: 'High Quality', sub: 'Looks crisp, larger file', crf: 20 },
+  { id: 'balanced', label: 'Balanced', sub: 'Great look, smaller file', crf: 25 },
+  { id: 'small', label: 'Small File', sub: 'Best for sharing quickly', crf: 30 },
 ];
 
 const ffmpegState = {
@@ -38,7 +48,7 @@ const ffmpegState = {
     format: 'mp4',
     start: '00:00:00',
     end: '',
-    crf: 26,
+    crf: 25,
     resolution: 'keep',
     audio_format: 'mp3',
     gif_fps: 12,
@@ -54,6 +64,8 @@ function renderMissingBanner() {
   const ffmpeg = state.tools.ffmpeg;
   if (!ffmpeg || ffmpeg.found) return '';
 
+  const installing = isToolInstalling('ffmpeg');
+
   return `
     <div class="banner banner-warn">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -62,15 +74,22 @@ function renderMissingBanner() {
         <line x1="12" y1="17" x2="12.01" y2="17"></line>
       </svg>
       <div class="banner-body">
-        <div class="banner-title">FFmpeg is not installed or not found</div>
+        <div class="banner-title">${installing ? 'Installing Converter engine…' : 'Converter engine needs to be installed'}</div>
         <div>
-          FFmpeg jobs and ffprobe inspection require FFmpeg. Open
-          <button class="inline-link" type="button" data-goto-tools>Setup / Tools</button>
-          for the one-line install command (<code style="font-family:var(--font-mono);">winget install Gyan.FFmpeg</code>) or to set a custom path.
+          ${installing
+            ? 'Hang tight — Video Converter will switch to Ready automatically as soon as installation finishes.'
+            : 'Click below to install the Converter engine automatically with one click (no terminal required).'
+          }
         </div>
       </div>
       <div class="banner-actions">
-        <button class="btn btn-secondary btn-sm" type="button" data-goto-tools>Go to Setup</button>
+        ${state.wingetAvailable
+          ? `<button class="btn btn-primary btn-sm" type="button" data-install-ffmpeg ${installing ? 'disabled' : ''}>
+              ${installing ? '<span class="spinner"></span> Installing…' : 'Install Converter Engine'}
+             </button>`
+          : ''
+        }
+        <button class="btn btn-secondary btn-sm" type="button" data-goto-tools>${state.wingetAvailable ? 'Manual Options' : 'Setup Guide'}</button>
       </div>
     </div>
   `;
@@ -82,7 +101,7 @@ function renderProbePanel() {
       <div class="card">
         <div style="display:flex;align-items:center;gap:10px;color:var(--text-muted);">
           <span class="spinner"></span>
-          <span>Inspecting media with ffprobe…</span>
+          <span>Reading file details…</span>
         </div>
       </div>
     `;
@@ -91,55 +110,60 @@ function renderProbePanel() {
   if (!p) return '';
 
   const streams = Array.isArray(p.streams) ? p.streams : [];
-  const bitrateKbps = p.bit_rate ? `${Math.round(Number(p.bit_rate) / 1000)} kbps` : '—';
+  const videoStream = streams.find((s) => s.codec_type === 'video');
+  const audioStream = streams.find((s) => s.codec_type === 'audio');
 
   return `
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Media Summary (ffprobe)</h2>
+          <h2 class="card-title">File Details</h2>
           <p class="card-desc">${escapeHtml(p.filename || p.path || '')}</p>
         </div>
       </div>
       <div class="probe-grid">
         <div class="probe-stat">
-          <div class="probe-stat-label">Container</div>
-          <div class="probe-stat-val">${escapeHtml(p.format_name || '—')}</div>
-        </div>
-        <div class="probe-stat">
-          <div class="probe-stat-label">Duration</div>
+          <div class="probe-stat-label">Length</div>
           <div class="probe-stat-val">${escapeHtml(p.duration_string || formatDuration(p.duration))}</div>
         </div>
         <div class="probe-stat">
-          <div class="probe-stat-label">File Size</div>
+          <div class="probe-stat-label">Size</div>
           <div class="probe-stat-val">${escapeHtml(formatBytes(p.size))}</div>
         </div>
         <div class="probe-stat">
-          <div class="probe-stat-label">Bit Rate</div>
-          <div class="probe-stat-val">${escapeHtml(bitrateKbps)}</div>
+          <div class="probe-stat-label">Video</div>
+          <div class="probe-stat-val">${escapeHtml(videoStream && videoStream.width ? `${videoStream.width}×${videoStream.height}` : 'None')}</div>
+        </div>
+        <div class="probe-stat">
+          <div class="probe-stat-label">Audio</div>
+          <div class="probe-stat-val">${escapeHtml(audioStream ? (audioStream.codec_name || 'Yes').toUpperCase() : 'None')}</div>
         </div>
       </div>
-      ${streams.length > 0 ? `
-        <div class="stream-list">
-          ${streams.map((s) => {
-            const parts = [
-              s.codec_type ? s.codec_type.toUpperCase() : 'STREAM',
-              s.codec_name || 'unknown',
-            ];
-            if (s.width && s.height) parts.push(`${s.width}x${s.height}`);
-            if (s.fps) parts.push(`${s.fps} fps`);
-            if (s.sample_rate) parts.push(`${s.sample_rate} Hz`);
-            if (s.channels) parts.push(`${s.channels} ch`);
-            if (s.bit_rate) parts.push(`${Math.round(Number(s.bit_rate) / 1000)} kbps`);
-            return `
-              <div class="stream-row">
-                <span class="chip ${s.codec_type === 'video' ? 'chip-accent' : ''}">#${escapeHtml(s.index)}</span>
-                <span>${escapeHtml(parts.join(' · '))}</span>
-              </div>
-            `;
-          }).join('')}
+
+      <details class="advanced-details">
+        <summary>Technical stream details</summary>
+        <div class="advanced-body">
+          <div class="field-hint">Container: ${escapeHtml(p.format_name || '—')} · Bit rate: ${p.bit_rate ? `${Math.round(Number(p.bit_rate) / 1000)} kbps` : '—'}</div>
+          <div class="stream-list">
+            ${streams.map((s) => {
+              const parts = [
+                s.codec_type ? s.codec_type.toUpperCase() : 'STREAM',
+                s.codec_name || 'unknown',
+              ];
+              if (s.width && s.height) parts.push(`${s.width}x${s.height}`);
+              if (s.fps) parts.push(`${s.fps} fps`);
+              if (s.sample_rate) parts.push(`${s.sample_rate} Hz`);
+              if (s.channels) parts.push(`${s.channels} ch`);
+              return `
+                <div class="stream-row">
+                  <span class="chip ${s.codec_type === 'video' ? 'chip-accent' : ''}">#${escapeHtml(s.index)}</span>
+                  <span>${escapeHtml(parts.join(' · '))}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
         </div>
-      ` : ''}
+      </details>
     </div>
   `;
 }
@@ -149,8 +173,8 @@ function renderPresetOptions() {
   switch (ffmpegState.preset) {
     case 'convert':
       return `
-        <div class="field" style="max-width:260px;">
-          <label class="field-label" for="ff-opt-format">Target Format</label>
+        <div class="field" style="max-width:280px;">
+          <label class="field-label" for="ff-opt-format">Save as format</label>
           <select class="select" id="ff-opt-format">
             ${['mp4', 'mkv', 'webm', 'mov', 'mp3', 'wav', 'aac', 'flac'].map(
               (fmt) => `<option value="${fmt}" ${o.format === fmt ? 'selected' : ''}>${fmt.toUpperCase()}</option>`
@@ -162,42 +186,63 @@ function renderPresetOptions() {
       return `
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="ff-opt-start">Start Time (HH:MM:SS or seconds)</label>
+            <label class="field-label" for="ff-opt-start">Start time</label>
             <input class="input input-mono" id="ff-opt-start" type="text" placeholder="00:00:05" value="${escapeHtml(o.start)}" />
+            <span class="field-hint">Format: HH:MM:SS or seconds (e.g. 15)</span>
           </div>
           <div class="field">
-            <label class="field-label" for="ff-opt-end">End Time (HH:MM:SS or seconds)</label>
-            <input class="input input-mono" id="ff-opt-end" type="text" placeholder="00:00:30 (blank = end)" value="${escapeHtml(o.end)}" />
+            <label class="field-label" for="ff-opt-end">End time</label>
+            <input class="input input-mono" id="ff-opt-end" type="text" placeholder="00:00:30 (leave blank for end)" value="${escapeHtml(o.end)}" />
           </div>
         </div>
       `;
     case 'compress':
       return `
-        <div class="grid-2">
+        <div style="display:flex;flex-direction:column;gap:14px;">
           <div class="field">
-            <label class="field-label" for="ff-opt-crf">Quality (CRF — lower is better quality)</label>
-            <div class="range-row">
-              <input id="ff-opt-crf" type="range" min="16" max="36" step="1" value="${escapeHtml(o.crf)}" />
-              <span class="range-val" id="ff-opt-crf-val">${escapeHtml(o.crf)}</span>
+            <span class="field-label">Quality level</span>
+            <div class="choice-grid">
+              ${QUALITY_CHOICES.map((q) => {
+                const isSelected = Math.abs(Number(o.crf) - q.crf) <= 2;
+                return `
+                  <button class="preset-card ${isSelected ? 'selected' : ''}" type="button" data-quality-crf="${q.crf}">
+                    <span class="preset-card-title">${escapeHtml(q.label)}</span>
+                    <span class="preset-card-sub">${escapeHtml(q.sub)}</span>
+                  </button>
+                `;
+              }).join('')}
             </div>
-            <span class="field-hint">18 ≈ near lossless · 23 default · 28 smaller file</span>
           </div>
-          <div class="field">
-            <label class="field-label" for="ff-opt-res">Resolution</label>
+
+          <div class="field" style="max-width:280px;">
+            <label class="field-label" for="ff-opt-res">Video size (resolution)</label>
             <select class="select" id="ff-opt-res">
-              <option value="keep" ${o.resolution === 'keep' ? 'selected' : ''}>Keep original</option>
-              <option value="1080" ${o.resolution === '1080' ? 'selected' : ''}>1080p</option>
-              <option value="720" ${o.resolution === '720' ? 'selected' : ''}>720p</option>
-              <option value="480" ${o.resolution === '480' ? 'selected' : ''}>480p</option>
-              <option value="360" ${o.resolution === '360' ? 'selected' : ''}>360p</option>
+              <option value="keep" ${o.resolution === 'keep' ? 'selected' : ''}>Keep original size</option>
+              <option value="1080" ${o.resolution === '1080' ? 'selected' : ''}>1080p Full HD</option>
+              <option value="720" ${o.resolution === '720' ? 'selected' : ''}>720p HD</option>
+              <option value="480" ${o.resolution === '480' ? 'selected' : ''}>480p Compact</option>
+              <option value="360" ${o.resolution === '360' ? 'selected' : ''}>360p Tiny</option>
             </select>
           </div>
+
+          <details class="advanced-details">
+            <summary>Advanced options (fine-tune CRF)</summary>
+            <div class="advanced-body">
+              <div class="field">
+                <label class="field-label" for="ff-opt-crf">Exact compression level (CRF — lower means higher quality)</label>
+                <div class="range-row">
+                  <input id="ff-opt-crf" type="range" min="16" max="36" step="1" value="${escapeHtml(o.crf)}" />
+                  <span class="range-val" id="ff-opt-crf-val">${escapeHtml(o.crf)}</span>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       `;
     case 'extract_audio':
       return `
-        <div class="field" style="max-width:260px;">
-          <label class="field-label" for="ff-opt-audio-fmt">Audio Format</label>
+        <div class="field" style="max-width:280px;">
+          <label class="field-label" for="ff-opt-audio-fmt">Audio format</label>
           <select class="select" id="ff-opt-audio-fmt">
             ${['mp3', 'm4a', 'wav', 'flac', 'aac'].map(
               (fmt) => `<option value="${fmt}" ${o.audio_format === fmt ? 'selected' : ''}>${fmt.toUpperCase()}</option>`
@@ -206,24 +251,24 @@ function renderPresetOptions() {
         </div>
       `;
     case 'mute':
-      return `<div class="field-hint">Copies the video stream losslessly and removes all audio tracks (<code>-an -c:v copy</code>).</div>`;
+      return `<div class="field-hint">Removes all sound instantly without re-encoding the video, so quality stays identical.</div>`;
     case 'gif':
       return `
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="ff-opt-start">Start Time (optional)</label>
+            <label class="field-label" for="ff-opt-start">Start time (optional)</label>
             <input class="input input-mono" id="ff-opt-start" type="text" placeholder="00:00:00" value="${escapeHtml(o.start)}" />
           </div>
           <div class="field">
-            <label class="field-label" for="ff-opt-end">End Time (optional)</label>
+            <label class="field-label" for="ff-opt-end">End time (optional)</label>
             <input class="input input-mono" id="ff-opt-end" type="text" placeholder="00:00:08" value="${escapeHtml(o.end)}" />
           </div>
           <div class="field">
-            <label class="field-label" for="ff-opt-gif-fps">Frame Rate (FPS)</label>
+            <label class="field-label" for="ff-opt-gif-fps">Smoothness (FPS)</label>
             <input class="input input-mono" id="ff-opt-gif-fps" type="number" min="4" max="30" value="${escapeHtml(o.gif_fps)}" />
           </div>
           <div class="field">
-            <label class="field-label" for="ff-opt-gif-width">Width (px)</label>
+            <label class="field-label" for="ff-opt-gif-width">Width (pixels)</label>
             <input class="input input-mono" id="ff-opt-gif-width" type="number" min="120" max="1280" step="20" value="${escapeHtml(o.gif_width)}" />
           </div>
         </div>
@@ -231,7 +276,7 @@ function renderPresetOptions() {
     case 'merge':
       return `
         <div class="field-hint">
-          Concatenates all selected input files in the order listed above (requires <strong>2 or more files</strong>).
+          Joins all selected files into one video in the order shown above (add <strong>2 or more files</strong>).
         </div>
       `;
     default:
@@ -249,7 +294,7 @@ function renderActiveJobDrawer() {
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Live Job Log</h2>
+          <h2 class="card-title">Live Progress</h2>
           <p class="card-desc">
             <span class="chip ${statusChipClass(job.status)}">${escapeHtml(job.status)}</span>
             <span style="margin-left:6px;">${escapeHtml(job.title || job.kind || 'FFmpeg job')}</span>
@@ -277,11 +322,16 @@ function renderActiveJobDrawer() {
 
       ${job.error ? `<div class="field-hint" style="color:#fca5a5;margin-bottom:8px;">${escapeHtml(job.error)}</div>` : ''}
 
-      <div class="log-viewer" id="ff-live-log-viewer">${
-        ffmpegState.activeLogs.length
-          ? ffmpegState.activeLogs.map((l) => escapeHtml(l)).join('\n')
-          : '<span class="log-empty">Waiting for FFmpeg output…</span>'
-      }</div>
+      <details class="advanced-details">
+        <summary>View technical log output</summary>
+        <div class="advanced-body">
+          <div class="log-viewer" id="ff-live-log-viewer">${
+            ffmpegState.activeLogs.length
+              ? ffmpegState.activeLogs.map((l) => escapeHtml(l)).join('\n')
+              : '<span class="log-empty">Waiting for output…</span>'
+          }</div>
+        </div>
+      </details>
     </div>
   `;
 }
@@ -298,8 +348,8 @@ export function renderFfmpegView() {
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Input Media</h2>
-          <p class="card-desc">Drag &amp; drop files here (uploads locally) or use the native Windows file picker for instant large-file inspection.</p>
+          <h2 class="card-title">Choose media file(s)</h2>
+          <p class="card-desc">Drop files here or pick them directly from your computer.</p>
         </div>
         ${ffmpegState.files.length > 0
           ? `<button class="btn btn-ghost btn-sm" type="button" id="ff-clear-files">Clear All</button>`
@@ -315,10 +365,10 @@ export function renderFfmpegView() {
             <line x1="12" y1="3" x2="12" y2="15"></line>
           </svg>
         </div>
-        <div class="dropzone-title">${ffmpegState.uploading ? 'Uploading media…' : 'Drop media files here'}</div>
-        <div class="dropzone-sub">or pick directly from disk (no copy required)</div>
+        <div class="dropzone-title">${ffmpegState.uploading ? 'Adding your file…' : 'Drop video or audio files here'}</div>
+        <div class="dropzone-sub">Fast native file picker handles large videos instantly</div>
         <div class="dropzone-actions">
-          <button class="btn btn-primary btn-sm" type="button" id="ff-native-browse">Browse Files (Native)</button>
+          <button class="btn btn-primary btn-sm" type="button" id="ff-native-browse">Browse Computer</button>
           <button class="btn btn-secondary btn-sm" type="button" id="ff-upload-browse">Upload File…</button>
         </div>
       </div>
@@ -332,7 +382,7 @@ export function renderFfmpegView() {
                 <div class="file-item-name">${escapeHtml(f.name)}</div>
                 <div class="file-item-path">${escapeHtml(f.path)}</div>
               </div>
-              <button class="btn btn-ghost btn-sm" type="button" data-probe-idx="${idx}">Inspect</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-probe-idx="${idx}">Details</button>
               <button class="btn btn-ghost btn-sm" type="button" data-remove-idx="${idx}">Remove</button>
             </div>
           `).join('')}
@@ -345,8 +395,8 @@ export function renderFfmpegView() {
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Processing Preset</h2>
-          <p class="card-desc">Choose an operation and adjust options below.</p>
+          <h2 class="card-title">What would you like to do?</h2>
+          <p class="card-desc">Pick an action and customize the options below.</p>
         </div>
       </div>
 
@@ -359,7 +409,7 @@ export function renderFfmpegView() {
         `).join('')}
       </div>
 
-      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-subtle);">
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border-subtle);">
         ${renderPresetOptions()}
       </div>
 
@@ -367,22 +417,22 @@ export function renderFfmpegView() {
 
       <div class="grid-2">
         <div class="field">
-          <label class="field-label" for="ff-output-dir">Output Folder</label>
+          <label class="field-label" for="ff-output-dir">Save to folder</label>
           <div class="input-row">
             <input class="input input-mono" id="ff-output-dir" type="text" placeholder="Default downloads folder" value="${escapeHtml(effectiveOutDir)}" />
             <button class="btn btn-secondary" type="button" id="ff-browse-out">Browse…</button>
           </div>
         </div>
         <div class="field">
-          <label class="field-label" for="ff-output-name">Output Name (optional)</label>
-          <input class="input" id="ff-output-name" type="text" placeholder="Auto-generated if blank" value="${escapeHtml(ffmpegState.outputName)}" />
+          <label class="field-label" for="ff-output-name">File name (optional)</label>
+          <input class="input" id="ff-output-name" type="text" placeholder="Leave blank for automatic name" value="${escapeHtml(ffmpegState.outputName)}" />
         </div>
       </div>
 
-      <div class="form-actions" style="margin-top:16px;border-top:1px solid var(--border-subtle);padding-top:14px;">
+      <div class="form-actions" style="margin-top:18px;border-top:1px solid var(--border-subtle);padding-top:16px;">
         <button class="btn btn-ghost" type="button" id="ff-open-out-btn">Open Output Folder</button>
         <button class="btn btn-primary btn-lg" type="button" id="ff-run-btn" ${ffmpegState.submitting ? 'disabled' : ''}>
-          ${ffmpegState.submitting ? '<span class="spinner"></span> Starting…' : 'Run FFmpeg Job'}
+          ${ffmpegState.submitting ? '<span class="spinner"></span> Starting…' : 'Start Processing'}
         </button>
       </div>
     </div>
@@ -401,7 +451,7 @@ async function probePath(path) {
   try {
     ffmpegState.probe = await api.ffmpegProbe(path);
   } catch (err) {
-    showToast(`Probe failed: ${err.message}`, 'warning');
+    showToast(`Could not read file details: ${err.message}`, 'warning');
   } finally {
     ffmpegState.probing = false;
     renderFfmpegView();
@@ -440,7 +490,7 @@ async function handleUploadedFiles(fileList) {
       }
     }
     if (added.length) {
-      showToast(`Uploaded ${added.length} file${added.length === 1 ? '' : 's'}.`, 'success');
+      showToast(`Added ${added.length} file${added.length === 1 ? '' : 's'}.`, 'success');
       addFiles(added);
     }
   } catch (err) {
@@ -454,6 +504,10 @@ async function handleUploadedFiles(fileList) {
 function bindFfmpegEvents(container) {
   container.querySelectorAll('[data-goto-tools]').forEach((btn) => {
     btn.addEventListener('click', () => switchView('tooling'));
+  });
+
+  container.querySelectorAll('[data-install-ffmpeg]').forEach((btn) => {
+    btn.addEventListener('click', () => triggerToolInstall('ffmpeg'));
   });
 
   const dropzone = container.querySelector('#ff-dropzone');
@@ -526,7 +580,13 @@ function bindFfmpegEvents(container) {
     });
   });
 
-  // Dynamic options
+  container.querySelectorAll('[data-quality-crf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ffmpegState.options.crf = Number(btn.dataset.qualityCrf) || 25;
+      renderFfmpegView();
+    });
+  });
+
   container.querySelector('#ff-opt-format')?.addEventListener('change', (e) => {
     ffmpegState.options.format = e.target.value;
   });
@@ -594,11 +654,11 @@ function bindFfmpegEvents(container) {
 
   container.querySelector('#ff-run-btn')?.addEventListener('click', async () => {
     if (ffmpegState.files.length === 0) {
-      showToast('Add at least one input media file first.', 'warning');
+      showToast('Add a media file first.', 'warning');
       return;
     }
     if (ffmpegState.preset === 'merge' && ffmpegState.files.length < 2) {
-      showToast('Merge requires at least 2 input files.', 'warning');
+      showToast('Combining files needs at least 2 files.', 'warning');
       return;
     }
 
@@ -611,7 +671,7 @@ function bindFfmpegEvents(container) {
         format: ffmpegState.options.format,
         start: ffmpegState.options.start.trim(),
         end: ffmpegState.options.end.trim(),
-        crf: Number(ffmpegState.options.crf) || 26,
+        crf: Number(ffmpegState.options.crf) || 25,
         resolution: ffmpegState.options.resolution,
         audio_format: ffmpegState.options.audio_format,
         gif_fps: Number(ffmpegState.options.gif_fps) || 12,
@@ -628,9 +688,9 @@ function bindFfmpegEvents(container) {
         ffmpegState.activeJob = res.job;
         ffmpegState.activeLogs = Array.isArray(res.job.logs) ? [...res.job.logs] : [];
       }
-      showToast('FFmpeg job queued.', 'success');
+      showToast('Processing started!', 'success');
     } catch (err) {
-      showToast(`FFmpeg error: ${err.message}`, 'error');
+      showToast(`Could not start: ${err.message}`, 'error');
     } finally {
       ffmpegState.submitting = false;
       renderFfmpegView();
@@ -670,6 +730,9 @@ export function onFfmpegConfigOrToolsChange() {
     wrap.innerHTML = renderMissingBanner();
     wrap.querySelectorAll('[data-goto-tools]').forEach((btn) => {
       btn.addEventListener('click', () => switchView('tooling'));
+    });
+    wrap.querySelectorAll('[data-install-ffmpeg]').forEach((btn) => {
+      btn.addEventListener('click', () => triggerToolInstall('ffmpeg'));
     });
   }
   const outEl = document.getElementById('ff-output-dir');

@@ -346,6 +346,13 @@ class JobManager:
         with self._lock:
             return self._snapshot_locked(job_id, include_logs=True)
 
+    def has_active_job_for_tool(self, tool_name: str) -> bool:
+        with self._lock:
+            for job in self._jobs.values():
+                if job.get("status") in {"queued", "running"} and job.get("tool") == tool_name:
+                    return True
+            return False
+
     def cancel_job(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
             job = self._jobs.get(job_id)

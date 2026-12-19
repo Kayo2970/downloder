@@ -3,10 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Media Studio — yt-dlp &amp; FFmpeg</title>
+  <title>Video Downloader &amp; Converter</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Ambient liquid-glass color orbs -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+  </div>
+
   <div class="app-shell">
     <!-- Left Sidebar -->
     <aside class="sidebar" aria-label="Primary Navigation">
@@ -17,8 +24,8 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-name">Media Studio</span>
-          <span class="brand-sub">yt-dlp &amp; FFmpeg</span>
+          <span class="brand-name">Video Downloader</span>
+          <span class="brand-sub">&amp; Converter</span>
         </div>
       </div>
 
@@ -29,7 +36,7 @@
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
-          <span>yt-dlp Downloader</span>
+          <span>Video Downloader</span>
         </button>
 
         <button class="nav-item" data-view="ffmpeg" type="button">
@@ -43,7 +50,7 @@
             <line x1="17" y1="17" x2="22" y2="17"></line>
             <line x1="17" y1="7" x2="22" y2="7"></line>
           </svg>
-          <span>FFmpeg Studio</span>
+          <span>Video Converter</span>
         </button>
 
         <button class="nav-item" data-view="queue" type="button">
@@ -55,28 +62,31 @@
             <line x1="3" y1="12" x2="3.01" y2="12"></line>
             <line x1="3" y1="18" x2="3.01" y2="18"></line>
           </svg>
-          <span>Queue &amp; History</span>
+          <span>Downloads &amp; Queue</span>
           <span class="nav-badge hidden" id="nav-queue-badge">0</span>
         </button>
 
         <button class="nav-item" data-view="tooling" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+            <path d="M16 16h5v5"></path>
           </svg>
-          <span>Setup / Tools</span>
+          <span>Updates &amp; Setup</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div class="sidebar-section-label">Live Tool Status</div>
-        <button class="tool-pill" id="pill-ytdlp" type="button" data-goto="tooling" title="Click to configure yt-dlp">
+        <div class="sidebar-section-label">System Status</div>
+        <button class="tool-pill" id="pill-ytdlp" type="button" data-goto="tooling" title="Click to manage Downloader">
           <span class="status-dot dot-pending"></span>
-          <span class="tool-pill-name">yt-dlp</span>
+          <span class="tool-pill-name">Downloader</span>
           <span class="tool-pill-state">Checking…</span>
         </button>
-        <button class="tool-pill" id="pill-ffmpeg" type="button" data-goto="tooling" title="Click to configure FFmpeg">
+        <button class="tool-pill" id="pill-ffmpeg" type="button" data-goto="tooling" title="Click to manage Converter">
           <span class="status-dot dot-pending"></span>
-          <span class="tool-pill-name">FFmpeg</span>
+          <span class="tool-pill-name">Converter</span>
           <span class="tool-pill-state">Checking…</span>
         </button>
         <div class="connection-indicator" id="sse-indicator" title="Real-time updates connection">
@@ -88,11 +98,20 @@
 
     <!-- Main Content Area -->
     <main class="main-content">
-      <!-- Topbar (mobile/compact status & page heading) -->
+      <!-- Live Auto-Update Pill Banner -->
+      <div class="update-banner hidden" id="update-banner" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <div class="update-banner-text">
+          <strong>Updating software — just give me a second...</strong>
+          <span>from official GitHub sources</span>
+        </div>
+      </div>
+
+      <!-- Topbar -->
       <header class="topbar">
         <div>
-          <h1 class="page-title" id="page-title">yt-dlp Downloader</h1>
-          <p class="page-subtitle" id="page-subtitle">Fetch metadata, choose formats, and download videos or audio.</p>
+          <h1 class="page-title" id="page-title">Video Downloader</h1>
+          <p class="page-subtitle" id="page-subtitle">Paste a link to automatically preview details, pick quality, and download.</p>
         </div>
         <div class="topbar-actions">
           <button class="btn btn-ghost btn-sm" id="btn-topbar-open-out" type="button" title="Open default output folder in Explorer">
@@ -105,11 +124,34 @@
       </header>
 
       <!-- Views -->
-      <section class="view active" id="view-ytdlp" aria-label="yt-dlp Downloader"></section>
-      <section class="view" id="view-ffmpeg" aria-label="FFmpeg Studio"></section>
-      <section class="view" id="view-queue" aria-label="Queue and History"></section>
-      <section class="view" id="view-tooling" aria-label="Setup and Tools"></section>
+      <section class="view active" id="view-ytdlp" aria-label="Video Downloader"></section>
+      <section class="view" id="view-ffmpeg" aria-label="Video Converter"></section>
+      <section class="view" id="view-queue" aria-label="Downloads and Queue"></section>
+      <section class="view" id="view-tooling" aria-label="Updates and Setup"></section>
     </main>
+  </div>
+
+  <!-- "While you were away" Liquid Glass Modal -->
+  <div class="modal-backdrop hidden" id="whats-new-modal" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
+    <div class="modal-glass">
+      <div class="modal-header">
+        <div class="modal-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
+          </svg>
+        </div>
+        <div>
+          <h2 class="modal-title" id="whats-new-title">While you were away</h2>
+          <p class="modal-subtitle">We updated your app from the official GitHub repositories.</p>
+        </div>
+      </div>
+
+      <div class="modal-body" id="whats-new-body"></div>
+
+      <div class="modal-footer">
+        <button class="btn btn-primary btn-lg" type="button" id="whats-new-got-it">Got it</button>
+      </div>
+    </div>
   </div>
 
   <!-- Toast Container -->
