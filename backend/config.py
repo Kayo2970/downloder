@@ -4,14 +4,39 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-WEB_DIR = PROJECT_ROOT / "web"
-DATA_DIR = PROJECT_ROOT / ".data"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def _resolve_web_dir() -> Path:
+    if IS_FROZEN:
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass) / "web"
+        return Path(sys.executable).resolve().parent / "web"
+    return Path(__file__).resolve().parent.parent / "web"
+
+
+def _resolve_data_dir() -> Path:
+    if not IS_FROZEN:
+        return Path(__file__).resolve().parent.parent / ".data"
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home())
+        return Path(base) / "VideoDownloaderConverter"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "VideoDownloaderConverter"
+    xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(xdg) / "video-downloader-converter"
+
+
+PROJECT_ROOT = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent.parent
+WEB_DIR = _resolve_web_dir()
+DATA_DIR = _resolve_data_dir()
 UPLOADS_DIR = DATA_DIR / "uploads"
 CONFIG_FILE = DATA_DIR / "config.json"
 HISTORY_FILE = DATA_DIR / "history.json"

@@ -36,17 +36,20 @@ A sleek, zero-dependency, liquid-glass local web GUI for **[yt-dlp](https://gith
 
 ## Quick Start (v1.0.0)
 
-Download the archive for your OS from the [Releases](https://github.com/Kayo2970/downloder/releases) page, extract it, and launch:
+Download the **standalone application** for your OS from the [Releases](https://github.com/Kayo2970/downloder/releases) page (no Python install needed):
+
+- **Windows:** Run `VideoDownloaderConverter-v1.0.0-windows-x64.exe`
+- **macOS:** Open `VideoDownloaderConverter-v1.0.0-macos.dmg` and drag **Video Downloader & Converter** into **Applications** *(first launch: right-click → Open if Gatekeeper prompts)*
+- **Linux:** Run `chmod +x VideoDownloaderConverter-v1.0.0-linux-x64 && ./VideoDownloaderConverter-v1.0.0-linux-x64` (or extract the `.tar.gz`)
+
+### Running from source (optional)
+
+Requires Python 3.10+ (zero `pip install` needed — stdlib only):
 
 - **Windows:** Double-click `start.bat`
-- **macOS:** Double-click `start-mac.command` *(first run: right-click → Open, or `chmod +x start-mac.command`)*
+- **macOS:** Double-click `start-mac.command`
 - **Linux:** Run `chmod +x start-linux.sh && ./start-linux.sh`
-
-Or run directly on any OS:
-
-```bash
-python3 app.py   # or: python app.py on Windows
-```
+- Or run `python3 app.py` directly on any OS.
 
 This starts the local server on `http://127.0.0.1:8765` and opens your default browser automatically.
 

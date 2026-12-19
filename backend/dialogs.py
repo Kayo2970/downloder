@@ -57,15 +57,67 @@ print(json.dumps({"paths": paths}))
 """
 
 
+def run_folder_dialog_cli(initial_dir: str = "") -> int:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    root.update()
+    kwargs = {"title": "Select output folder"}
+    if initial_dir:
+        kwargs["initialdir"] = initial_dir
+    path = filedialog.askdirectory(**kwargs)
+    root.destroy()
+    print(json.dumps({"path": path or None}))
+    return 0
+
+
+def run_files_dialog_cli(multiple: bool = True, title: str = "Select media file(s)") -> int:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    root.update()
+    filetypes = [
+        ("Media files", "*.mp4 *.mkv *.webm *.mov *.avi *.flv *.wmv *.m4v *.mp3 *.m4a *.wav *.flac *.aac *.ogg *.opus *.gif"),
+        ("Video files", "*.mp4 *.mkv *.webm *.mov *.avi *.flv *.wmv *.m4v"),
+        ("Audio files", "*.mp3 *.m4a *.wav *.flac *.aac *.ogg *.opus"),
+        ("All files", "*.*"),
+    ]
+    if multiple:
+        paths = list(filedialog.askopenfilenames(title=title, filetypes=filetypes))
+    else:
+        chosen = filedialog.askopenfilename(title=title, filetypes=filetypes)
+        paths = [chosen] if chosen else []
+    root.destroy()
+    print(json.dumps({"paths": paths}))
+    return 0
+
+
 def pick_folder(initial_dir: str | None = None) -> str | None:
     init = ""
     if initial_dir:
         candidate = Path(initial_dir).expanduser()
         if candidate.is_dir():
             init = str(candidate)
+    cmd = (
+        [sys.executable, "--dialog-folder", init]
+        if getattr(sys, "frozen", False)
+        else [sys.executable, "-c", _FOLDER_SCRIPT, init]
+    )
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", _FOLDER_SCRIPT, init],
+            cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -86,9 +138,15 @@ def pick_folder(initial_dir: str | None = None) -> str | None:
 
 
 def pick_files(multiple: bool = True, title: str = "Select media file(s)") -> list[str]:
+    flag = "1" if multiple else "0"
+    cmd = (
+        [sys.executable, "--dialog-files", flag, title]
+        if getattr(sys, "frozen", False)
+        else [sys.executable, "-c", _FILES_SCRIPT, flag, title]
+    )
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", _FILES_SCRIPT, "1" if multiple else "0", title],
+            cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",

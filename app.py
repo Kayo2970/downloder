@@ -34,7 +34,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "--dialog-folder":
+        from backend.dialogs import run_folder_dialog_cli
+
+        return run_folder_dialog_cli(raw[1] if len(raw) > 1 else "")
+    if raw and raw[0] == "--dialog-files":
+        from backend.dialogs import run_files_dialog_cli
+
+        multiple = (raw[1] == "1") if len(raw) > 1 else True
+        title = raw[2] if len(raw) > 2 else "Select media file(s)"
+        return run_files_dialog_cli(multiple=multiple, title=title)
+
+    args = parse_args(raw)
     if args.port < 1 or args.port > 65535:
         print(f"Error: invalid port {args.port}", file=sys.stderr)
         return 2
