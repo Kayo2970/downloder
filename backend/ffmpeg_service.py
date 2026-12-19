@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import math
 import os
 import re
 import subprocess
 import tempfile
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +44,31 @@ def sanitize_filename(name: str) -> str:
     return cleaned
 
 
+# Files the user explicitly picked/uploaded; only these may be streamed to the in-app trim preview.
+_MEDIA_LOCK = threading.Lock()
+_REGISTERED_MEDIA: set[str] = set()
+
+
+def register_media_path(path_str: str) -> None:
+    try:
+        resolved = str(Path(path_str).expanduser().resolve())
+    except (OSError, ValueError):
+        return
+    with _MEDIA_LOCK:
+        _REGISTERED_MEDIA.add(resolved)
+
+
+def resolve_registered_media(path_str: str) -> Path | None:
+    """Return the resolved path only if it was picked/uploaded in this session and still exists."""
+    try:
+        resolved = Path(path_str).expanduser().resolve()
+    except (OSError, ValueError):
+        return None
+    with _MEDIA_LOCK:
+        known = str(resolved) in _REGISTERED_MEDIA
+    return resolved if known and resolved.is_file() else None
+
+
 def save_upload_bytes(filename: str, content: bytes) -> dict[str, Any]:
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = sanitize_filename(filename)
@@ -48,6 +77,7 @@ def save_upload_bytes(filename: str, content: bytes) -> dict[str, Any]:
     if uploads_root not in target.parents:
         raise ValueError("Invalid upload filename.")
     target.write_bytes(content)
+    register_media_path(str(target))
     return {"path": str(target), "name": safe_name, "size": len(content)}
 
 
@@ -190,6 +220,7 @@ def probe_media(path_str: str, config_store: ConfigStore) -> dict[str, Any]:
                 "sample_rate": st.get("sample_rate"),
                 "channels": st.get("channels"),
                 "bit_rate": br,
+                "attached_pic": bool((st.get("disposition") or {}).get("attached_pic")),
             }
         )
 
@@ -203,6 +234,102 @@ def probe_media(path_str: str, config_store: ConfigStore) -> dict[str, Any]:
         "bit_rate": bit_rate_val,
         "streams": streams,
     }
+
+
+def media_waveform(path_str: str, config_store: ConfigStore, bars: int = 160) -> dict[str, Any]:
+    """Peak amplitude (0..1) per bar for the first audio stream, computed by ffmpeg itself."""
+    path = Path(path_str).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"File not found: {path_str}")
+    ffmpeg = resolve_executable("ffmpeg", config_store)
+    if not ffmpeg:
+        raise ToolMissingError(tool_missing_error("ffmpeg"))
+
+    bars = max(16, min(400, int(bars)))
+    duration = _probe_duration_quiet(str(path), config_store)
+    if not duration or duration <= 0:
+        return {"peaks": [], "duration": None}
+
+    rate = 8000
+    per_bar = max(1, int(math.ceil(duration * rate / bars)))
+    cmd = [
+        ffmpeg, "-v", "error", "-nostdin", "-i", str(path), "-map", "0:a:0",
+        "-af",
+        f"aresample={rate},asetnsamples=n={per_bar}:p=0,astats=metadata=1:reset=1,"
+        "ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-",
+        "-f", "null", "-",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=180, shell=False, creationflags=CREATION_FLAGS,
+        )
+    except subprocess.TimeoutExpired:
+        return {"peaks": [], "duration": duration}
+
+    levels: list[float] = []
+    for line in proc.stdout.splitlines():
+        if "Peak_level=" not in line:
+            continue
+        raw = line.split("=", 1)[1].strip()
+        try:
+            db = float(raw)
+        except ValueError:
+            db = float("-inf")
+        levels.append(0.0 if math.isinf(db) or math.isnan(db) else min(1.0, 10 ** (db / 20.0)))
+
+    if not levels:  # no audio stream (or decode failure)
+        return {"peaks": [], "duration": duration}
+
+    # Fold to exactly `bars` entries (ffmpeg may emit one extra short tail frame).
+    folded = [0.0] * bars
+    for i, v in enumerate(levels):
+        idx = min(bars - 1, int(i * bars / len(levels)))
+        folded[idx] = max(folded[idx], v)
+    # Normalise against the 98th percentile so one encoder-start spike doesn't flatten the rest.
+    top = sorted(folded)[min(bars - 1, int(bars * 0.98))] or max(folded) or 1.0
+    return {"peaks": [round(min(1.0, v / top), 4) for v in folded], "duration": duration}
+
+
+def _grab_frame(ffmpeg: str, path: Path, at: float, width: int) -> str | None:
+    cmd = [
+        ffmpeg, "-v", "error", "-nostdin", "-ss", f"{at:.3f}", "-i", str(path),
+        "-frames:v", "1", "-an", "-vf", f"scale={width}:-2",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "6", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=30, shell=False, creationflags=CREATION_FLAGS)
+    except subprocess.TimeoutExpired:
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(proc.stdout).decode("ascii")
+
+
+def media_thumbnails(path_str: str, config_store: ConfigStore, count: int = 12, width: int = 160) -> dict[str, Any]:
+    """Evenly spaced JPEG frames (as data URIs) for the trim filmstrip."""
+    path = Path(path_str).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"File not found: {path_str}")
+    ffmpeg = resolve_executable("ffmpeg", config_store)
+    if not ffmpeg:
+        raise ToolMissingError(tool_missing_error("ffmpeg"))
+
+    count = max(1, min(30, int(count)))
+    width = max(48, min(480, int(width)))
+    duration = _probe_duration_quiet(str(path), config_store)
+    if not duration or duration <= 0:
+        return {"frames": [], "duration": None}
+
+    times = [duration * (i + 0.5) / count for i in range(count)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        frames = list(pool.map(lambda t: _grab_frame(ffmpeg, path, t, width), times))
+    # Fill failed grabs with the nearest good neighbour so the strip has no holes.
+    good = [i for i, f in enumerate(frames) if f]
+    if not good:
+        return {"frames": [], "duration": duration}
+    filled = [frames[min(good, key=lambda g: abs(g - i))] for i in range(count)]
+    return {"frames": filled, "duration": duration}
 
 
 def _unique_output_path(output_dir: Path, base_name: str, ext: str) -> Path:
@@ -226,6 +353,28 @@ def _audio_codec_args(fmt: str) -> list[str]:
     if fmt == "flac":
         return ["-c:a", "flac"]
     return ["-c:a", "aac", "-b:a", "192k"]
+
+
+_AUDIO_ONLY_CODECS: dict[str, list[str]] = {
+    ".mp3": _audio_codec_args("mp3"),
+    ".m4a": _audio_codec_args("m4a"),
+    ".aac": _audio_codec_args("aac"),
+    ".wav": _audio_codec_args("wav"),
+    ".flac": _audio_codec_args("flac"),
+    ".ogg": ["-c:a", "libvorbis", "-q:a", "5"],
+    ".opus": ["-c:a", "libopus", "-b:a", "128k"],
+}
+
+
+def _time_args(start_s: float | None, end_s: float | None, *, before_input: bool = False) -> list[str]:
+    """-ss goes before -i (fast, accurate when re-encoding); -t/-to go after it."""
+    if before_input:
+        return ["-ss", str(start_s)] if start_s is not None else []
+    if end_s is None:
+        return []
+    if start_s is not None:
+        return ["-t", str(round(end_s - start_s, 3))]
+    return ["-to", str(end_s)]
 
 
 def _probe_duration_quiet(path_str: str, config_store: ConfigStore) -> float | None:
@@ -281,17 +430,15 @@ def _build_command(
         if start_s is not None and end_s is not None and end_s <= start_s:
             raise ValueError("End time must be greater than start time.")
         ext = primary.suffix or ".mp4"
+        audio_only = bool(options.get("_audio_only"))
+        if audio_only and ext.lower() not in _AUDIO_ONLY_CODECS:
+            ext = ".m4a"
         out_path = _unique_output_path(output_dir, custom_stem or f"{primary.stem}_trimmed", ext)
-        cmd = [*common]
-        if start_s is not None:
-            cmd.extend(["-ss", str(start_s)])
-        cmd.extend(["-i", str(primary)])
-        if end_s is not None:
-            if start_s is not None:
-                cmd.extend(["-t", str(round(end_s - start_s, 3))])
-            else:
-                cmd.extend(["-to", str(end_s)])
-        cmd.extend(["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", str(out_path)])
+        cmd = [*common, *_time_args(start_s, end_s, before_input=True), "-i", str(primary), *_time_args(start_s, end_s)]
+        if audio_only:
+            cmd.extend(["-vn", *_AUDIO_ONLY_CODECS[ext.lower()], str(out_path)])
+        else:
+            cmd.extend(["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", str(out_path)])
         return cmd, out_path, None
 
     if preset == "compress":
@@ -328,8 +475,15 @@ def _build_command(
         audio_fmt = str(options.get("audio_format") or "mp3").lower().lstrip(".")
         if audio_fmt not in AUDIO_FORMATS:
             raise ValueError(f"Unsupported audio format: {audio_fmt}")
+        start_s = _parse_time_seconds(options.get("start"))
+        end_s = _parse_time_seconds(options.get("end"))
+        if start_s is not None and end_s is not None and end_s <= start_s:
+            raise ValueError("End time must be greater than start time.")
         out_path = _unique_output_path(output_dir, custom_stem or f"{primary.stem}_audio", audio_fmt)
-        cmd = [*common, "-i", str(primary), "-vn", *_audio_codec_args(audio_fmt), str(out_path)]
+        cmd = [
+            *common, *_time_args(start_s, end_s, before_input=True), "-i", str(primary),
+            *_time_args(start_s, end_s), "-vn", *_audio_codec_args(audio_fmt), str(out_path),
+        ]
         return cmd, out_path, None
 
     if preset == "mute":
@@ -412,13 +566,22 @@ def run_ffmpeg_job(
             total_duration = sum(d for d in durations if d is not None)
     else:
         total_duration = _probe_duration_quiet(str(input_paths[0]), config_store)
-        if preset in {"trim", "gif"}:
+        if preset in {"trim", "gif", "extract_audio"}:
             s_opt = _parse_time_seconds(opts.get("start")) or 0.0
             e_opt = _parse_time_seconds(opts.get("end"))
             if e_opt is not None and e_opt > s_opt:
                 total_duration = e_opt - s_opt
             elif total_duration is not None and s_opt > 0:
                 total_duration = max(0.1, total_duration - s_opt)
+
+    if preset == "trim":
+        try:
+            info = probe_media(str(input_paths[0]), config_store)
+            opts["_audio_only"] = not any(
+                st.get("codec_type") == "video" and not st.get("attached_pic") for st in info["streams"]
+            )
+        except Exception:
+            pass
 
     cmd, out_path, temp_concat = _build_command(
         ffmpeg=ffmpeg,

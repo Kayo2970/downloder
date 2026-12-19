@@ -4,6 +4,7 @@
  *            output folder picker, and queue submission.
  */
 
+import { trayJobUpdate } from './downloadtray.js';
 import { api } from './api.js';
 import {
   state,
@@ -427,14 +428,18 @@ function bindYtdlpEvents(container) {
       output_dir: ytdlpState.outputDir.trim() || state.config.output_dir || '',
     };
 
+    // Reuse the thumbnail/title we already fetched for the previewed URL.
+    const probed = ytdlpState.probeData;
+    if (probed && probed.thumbnail && urls.length === 1) {
+      payload.hints = { [urls[0]]: { thumbnail: probed.thumbnail, title: probed.title || '' } };
+    }
+
     ytdlpState.submitting = true;
     renderYtdlpView();
     try {
       const res = await api.ytdlpDownload(payload);
-      const count = Array.isArray(res?.jobs) ? res.jobs.length : urls.length;
-      showToast(`Queued ${count} download job${count === 1 ? '' : 's'}.`, 'success');
-      state.queueSubtab = 'queue';
-      switchView('queue');
+      // The lower-left tray ("On it — downloading…") takes over from here; stay on this page.
+      (res?.jobs || []).forEach(trayJobUpdate);
     } catch (err) {
       showToast(`Could not start download: ${err.message}`, 'error');
     } finally {
