@@ -19,7 +19,11 @@ from .config import ConfigStore, HistoryStore, WEB_DIR
 from .dialogs import open_folder, pick_files, pick_folder
 from .ffmpeg_service import (
     ALLOWED_PRESETS as FFMPEG_PRESETS,
+    media_thumbnails,
+    media_waveform,
     probe_media,
+    register_media_path,
+    resolve_registered_media,
     run_ffmpeg_job,
     save_upload_bytes,
 )
@@ -167,6 +171,9 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
             if path == "/api/events":
                 self._handle_sse()
                 return
+            if path == "/api/ffmpeg/stream":
+                self._handle_media_stream()
+                return
 
             m_job = _JOB_ID_RE.match(path)
             if m_job:
@@ -217,6 +224,8 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                 multiple = bool(body.get("multiple", True))
                 title = str(body.get("title") or "Select media file(s)")
                 paths = pick_files(multiple=multiple, title=title)
+                for picked in paths or []:
+                    register_media_path(picked)
                 self._send_json(HTTPStatus.OK, {"paths": paths})
                 return
 
@@ -250,6 +259,23 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 info = probe_media(str(body.get("path") or ""), self.ctx.config)
                 self._send_json(HTTPStatus.OK, info)
+                return
+
+            if path == "/api/ffmpeg/waveform":
+                body = self._read_json()
+                result = media_waveform(str(body.get("path") or ""), self.ctx.config, int(body.get("bars") or 160))
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/ffmpeg/thumbnails":
+                body = self._read_json()
+                result = media_thumbnails(
+                    str(body.get("path") or ""),
+                    self.ctx.config,
+                    int(body.get("count") or 12),
+                    int(body.get("width") or 160),
+                )
+                self._send_json(HTTPStatus.OK, result)
                 return
 
             if path == "/api/ffmpeg/run":
@@ -384,6 +410,62 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
             created.append(job)
 
         self._send_json(HTTPStatus.CREATED, {"jobs": created})
+
+    def _handle_media_stream(self) -> None:
+        """Serve a picked/uploaded media file with HTTP Range support for the trim preview player."""
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        target = resolve_registered_media((query.get("path") or [""])[0])
+        if target is None:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Media file not available for preview.", "NOT_FOUND")
+            return
+
+        size = target.stat().st_size
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        start, end = 0, size - 1
+        status = HTTPStatus.OK
+        range_hdr = self.headers.get("Range", "")
+        m_range = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
+        if m_range and size > 0:
+            g_start, g_end = m_range.groups()
+            if g_start == "" and g_end == "":
+                m_range = None
+            else:
+                if g_start == "":  # suffix range: last N bytes
+                    start = max(0, size - int(g_end))
+                else:
+                    start = int(g_start)
+                    if g_end:
+                        end = min(int(g_end), size - 1)
+                if start > end or start >= size:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = HTTPStatus.PARTIAL_CONTENT
+
+        length = end - start + 1 if size > 0 else 0
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", "no-store")
+            if status == HTTPStatus.PARTIAL_CONTENT:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            with target.open("rb") as fh:
+                fh.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = fh.read(min(256 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Browsers routinely abort range requests while seeking.
+            self.close_connection = True
 
     def _handle_ffmpeg_upload(self) -> None:
         length_hdr = self.headers.get("Content-Length")

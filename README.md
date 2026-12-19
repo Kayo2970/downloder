@@ -14,6 +14,7 @@ A clean, modern, zero-dependency local web GUI for **[yt-dlp](https://github.com
 - **FFmpeg Studio**
   - Native file picker and drag-and-drop upload fallback
   - Stream, codec, resolution, and duration inspection via `ffprobe`
+  - **Visual trimmer** for Trim/Cut, GIF Maker and Extract Audio: video thumbnail filmstrip + waveform, draggable grips, drag/click/keyboard control, and a live preview of just the selection (inspired by React Bits' TrimRange, ported to dependency-free JS)
   - Easy presets: Convert (MP4/MKV/WEBM/MOV/MP3/WAV/AAC/FLAC), Trim/Cut, Compress/Resize, Extract Audio, Mute/Strip Audio, GIF Maker, Merge/Concat
   - Live progress bar, expandable FFmpeg log viewer, cancel button, and Open Output Folder
 - **Queue & History**
