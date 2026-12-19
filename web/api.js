@@ -104,6 +104,11 @@ export const api = {
   },
   ffmpegProbe: (path) =>
     request('/api/ffmpeg/probe', { method: 'POST', body: { path } }),
+  ffmpegWaveform: (path, bars = 160) =>
+    request('/api/ffmpeg/waveform', { method: 'POST', body: { path, bars } }),
+  ffmpegThumbnails: (path, count = 12, width = 160) =>
+    request('/api/ffmpeg/thumbnails', { method: 'POST', body: { path, count, width } }),
+  ffmpegStreamUrl: (path) => `/api/ffmpeg/stream?path=${encodeURIComponent(path)}`,
   ffmpegRun: (payload) =>
     request('/api/ffmpeg/run', { method: 'POST', body: payload }),
 

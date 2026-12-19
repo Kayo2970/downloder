@@ -19,12 +19,13 @@ import {
   isToolInstalling,
   triggerToolInstall,
 } from './app.js';
+import { createTrimRange, formatTimestamp, parseTimestamp } from './trimrange.js';
 
 const PRESETS = [
   { id: 'convert', label: 'Convert Format', sub: 'Save as MP4, MKV, MP3…' },
-  { id: 'trim', label: 'Trim / Cut', sub: 'Keep just the part you want' },
+  { id: 'trim', label: 'Trim / Cut', sub: 'Visual video & audio trimmer' },
   { id: 'compress', label: 'Shrink File Size', sub: 'Smaller file or resolution' },
-  { id: 'extract_audio', label: 'Extract Audio', sub: 'Turn video into MP3/WAV' },
+  { id: 'extract_audio', label: 'Extract Audio', sub: 'Turn video into MP3/WAV · optional trim' },
   { id: 'mute', label: 'Remove Audio', sub: 'Instant silent video copy' },
   { id: 'gif', label: 'Create GIF', sub: 'Short looping animation' },
   { id: 'merge', label: 'Combine Files', sub: 'Join 2 or more clips' },
@@ -35,6 +36,11 @@ const QUALITY_CHOICES = [
   { id: 'balanced', label: 'Balanced', sub: 'Great look, smaller file', crf: 25 },
   { id: 'small', label: 'Small File', sub: 'Best for sharing quickly', crf: 30 },
 ];
+
+const TRIM_PRESETS = new Set(['trim', 'gif', 'extract_audio']);
+
+const trimMedia = { path: null, token: 0 };
+let trimComponent = null;
 
 const ffmpegState = {
   files: [], // [{ path, name, size? }]
@@ -168,6 +174,29 @@ function renderProbePanel() {
   `;
 }
 
+function renderTrimSlot() {
+  const hint = ffmpegState.files.length === 0
+    ? '<div class="field-hint">Add a media file above to trim it visually.</div>'
+    : '';
+  return `<div class="trim-slot" id="ff-trim-slot">${hint}</div>`;
+}
+
+function renderTimeFields(optional = false) {
+  const o = ffmpegState.options;
+  return `
+    <div class="grid-2">
+      <div class="field">
+        <label class="field-label" for="ff-opt-start">Start Time${optional ? ' (optional)' : ''} — HH:MM:SS or seconds</label>
+        <input class="input input-mono" id="ff-opt-start" type="text" placeholder="00:00:00" value="${escapeHtml(o.start)}" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="ff-opt-end">End Time${optional ? ' (optional)' : ''} — blank = end of file</label>
+        <input class="input input-mono" id="ff-opt-end" type="text" placeholder="end of file" value="${escapeHtml(o.end)}" />
+      </div>
+    </div>
+  `;
+}
+
 function renderPresetOptions() {
   const o = ffmpegState.options;
   switch (ffmpegState.preset) {
@@ -184,17 +213,9 @@ function renderPresetOptions() {
       `;
     case 'trim':
       return `
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label" for="ff-opt-start">Start time</label>
-            <input class="input input-mono" id="ff-opt-start" type="text" placeholder="00:00:05" value="${escapeHtml(o.start)}" />
-            <span class="field-hint">Format: HH:MM:SS or seconds (e.g. 15)</span>
-          </div>
-          <div class="field">
-            <label class="field-label" for="ff-opt-end">End time</label>
-            <input class="input input-mono" id="ff-opt-end" type="text" placeholder="00:00:30 (leave blank for end)" value="${escapeHtml(o.end)}" />
-          </div>
-        </div>
+        ${renderTrimSlot()}
+        ${renderTimeFields()}
+        <div class="trim-hint">Drag the grips to set start/end · drag inside the selection to move it · click it to cue the preview · ←/→ nudge a grip, Shift moves both.</div>
       `;
     case 'compress':
       return `
@@ -241,7 +262,7 @@ function renderPresetOptions() {
       `;
     case 'extract_audio':
       return `
-        <div class="field" style="max-width:280px;">
+        <div class="field" style="max-width:280px;margin-bottom:16px;">
           <label class="field-label" for="ff-opt-audio-fmt">Audio format</label>
           <select class="select" id="ff-opt-audio-fmt">
             ${['mp3', 'm4a', 'wav', 'flac', 'aac'].map(
@@ -249,20 +270,16 @@ function renderPresetOptions() {
             ).join('')}
           </select>
         </div>
+        ${renderTrimSlot()}
+        ${renderTimeFields(true)}
       `;
     case 'mute':
       return `<div class="field-hint">Removes all sound instantly without re-encoding the video, so quality stays identical.</div>`;
     case 'gif':
       return `
-        <div class="grid-2">
-          <div class="field">
-            <label class="field-label" for="ff-opt-start">Start time (optional)</label>
-            <input class="input input-mono" id="ff-opt-start" type="text" placeholder="00:00:00" value="${escapeHtml(o.start)}" />
-          </div>
-          <div class="field">
-            <label class="field-label" for="ff-opt-end">End time (optional)</label>
-            <input class="input input-mono" id="ff-opt-end" type="text" placeholder="00:00:08" value="${escapeHtml(o.end)}" />
-          </div>
+        ${renderTrimSlot()}
+        ${renderTimeFields(true)}
+        <div class="grid-2" style="margin-top:14px;">
           <div class="field">
             <label class="field-label" for="ff-opt-gif-fps">Smoothness (FPS)</label>
             <input class="input input-mono" id="ff-opt-gif-fps" type="number" min="4" max="30" value="${escapeHtml(o.gif_fps)}" />
@@ -440,7 +457,112 @@ export function renderFfmpegView() {
     ${renderActiveJobDrawer()}
   `;
 
+  mountTrimSlot(container);
   bindFfmpegEvents(container);
+}
+
+// ---------------------------------------------------------------------------
+// Visual trimmer: one persistent component instance, re-parented on each render
+// so playback / drag state survives the view's full re-renders.
+// ---------------------------------------------------------------------------
+
+function syncTrimInputs() {
+  const startEl = document.getElementById('ff-opt-start');
+  const endEl = document.getElementById('ff-opt-end');
+  if (startEl && startEl.value !== ffmpegState.options.start) startEl.value = ffmpegState.options.start;
+  if (endEl && endEl.value !== ffmpegState.options.end) endEl.value = ffmpegState.options.end;
+}
+
+function onTrimRangeChange([start, end]) {
+  const duration = trimComponent?.getDuration() || 0;
+  ffmpegState.options.start = start <= 0 ? '00:00:00' : formatTimestamp(start);
+  ffmpegState.options.end = duration && end >= duration - 0.0005 ? '' : formatTimestamp(end);
+  syncTrimInputs();
+}
+
+function ensureTrimComponent() {
+  if (!trimComponent) {
+    trimComponent = createTrimRange({ step: 0.1, minLength: 0.2, onChange: onTrimRangeChange });
+  }
+  return trimComponent;
+}
+
+function pushOptionsToTrim() {
+  if (!trimComponent?.isReady()) return;
+  const duration = trimComponent.getDuration();
+  const s = parseTimestamp(ffmpegState.options.start);
+  const e = parseTimestamp(ffmpegState.options.end);
+  const from = s !== null && s >= 0 && s < duration ? s : 0;
+  const to = e !== null && e > from ? Math.min(e, duration) : duration;
+  trimComponent.setRange([from, to]);
+}
+
+async function loadTrimMedia(path) {
+  const token = ++trimMedia.token;
+  trimMedia.path = path;
+  const comp = ensureTrimComponent();
+  comp.setLoading();
+  ffmpegState.options.start = '00:00:00';
+  ffmpegState.options.end = '';
+  syncTrimInputs();
+
+  const stale = () => token !== trimMedia.token;
+  let info;
+  try {
+    info = await api.ffmpegProbe(path);
+  } catch (err) {
+    if (!stale()) comp.setError(`Couldn't read this file: ${err.message}`);
+    return;
+  }
+  if (stale()) return;
+  const duration = Number(info?.duration);
+  if (!Number.isFinite(duration) || duration <= 0) {
+    comp.setError('No duration found (image or unsupported file) — use the time fields below.');
+    return;
+  }
+  const streams = Array.isArray(info.streams) ? info.streams : [];
+  const hasVideo = streams.some((st) => st.codec_type === 'video' && !st.attached_pic);
+  const hasAudio = streams.some((st) => st.codec_type === 'audio');
+
+  comp.setMedia({ duration, hasVideo, src: api.ffmpegStreamUrl(path), peaks: null, thumbs: null });
+  pushOptionsToTrim();
+
+  const jobs = [];
+  if (hasAudio) {
+    jobs.push(
+      api.ffmpegWaveform(path, 160)
+        .then((res) => { if (!stale()) comp.setMedia({ peaks: res?.peaks || [] }); })
+        .catch(() => { if (!stale()) comp.setMedia({ peaks: [] }); })
+    );
+  } else {
+    comp.setMedia({ peaks: [] });
+  }
+  if (hasVideo) {
+    jobs.push(
+      api.ffmpegThumbnails(path, 12, 160)
+        .then((res) => { if (!stale()) comp.setMedia({ thumbs: res?.frames || [] }); })
+        .catch(() => { if (!stale()) comp.setMedia({ thumbs: [] }); })
+    );
+  }
+  await Promise.allSettled(jobs);
+}
+
+function mountTrimSlot(container) {
+  const slot = container.querySelector('#ff-trim-slot');
+  if (!slot) {
+    trimComponent?.pause();
+    return;
+  }
+  const primary = ffmpegState.files[0]?.path || null;
+  if (!primary) {
+    trimComponent?.pause();
+    trimMedia.path = null;
+    trimMedia.token++;
+    return;
+  }
+  const comp = ensureTrimComponent();
+  slot.appendChild(comp.el);
+  if (trimMedia.path !== primary) loadTrimMedia(primary);
 }
 
 async function probePath(path) {
@@ -592,9 +714,11 @@ function bindFfmpegEvents(container) {
   });
   container.querySelector('#ff-opt-start')?.addEventListener('input', (e) => {
     ffmpegState.options.start = e.target.value;
+    pushOptionsToTrim();
   });
   container.querySelector('#ff-opt-end')?.addEventListener('input', (e) => {
     ffmpegState.options.end = e.target.value;
+    pushOptionsToTrim();
   });
   container.querySelector('#ff-opt-crf')?.addEventListener('input', (e) => {
     ffmpegState.options.crf = Number(e.target.value);

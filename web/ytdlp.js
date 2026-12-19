@@ -7,6 +7,7 @@
  *   - Raw format table & expressions tucked into collapsed "Advanced options"
  */
 
+import { trayJobUpdate } from './downloadtray.js';
 import { api } from './api.js';
 import {
   state,
@@ -586,14 +587,20 @@ function bindYtdlpEvents(container) {
       output_dir: ytdlpState.outputDir.trim() || state.config.output_dir || '',
     };
 
+    // Reuse the thumbnail/title we already fetched for the previewed URL.
+    const probed = ytdlpState.probeData;
+    if (probed && probed.thumbnail && urls.length === 1) {
+      payload.hints = { [urls[0]]: { thumbnail: probed.thumbnail, title: probed.title || '' } };
+    }
+
     ytdlpState.submitting = true;
     renderYtdlpView();
     try {
       const res = await api.ytdlpDownload(payload);
+      // The lower-left tray ("On it — downloading…") takes over from here; stay on this page.
       const count = Array.isArray(res?.jobs) ? res.jobs.length : urls.length;
-      showToast(`Added ${count} download${count === 1 ? '' : 's'} to your queue.`, 'success');
-      state.queueSubtab = 'queue';
-      switchView('queue');
+      (res?.jobs || []).forEach(trayJobUpdate);
+      showToast(`Started ${count} download${count === 1 ? '' : 's'}.`, 'success');
     } catch (err) {
       showToast(`Could not start download: ${err.message}`, 'error');
     } finally {

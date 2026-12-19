@@ -9,6 +9,7 @@ import { api, createEventStream } from './api.js';
 import { initYtdlpView, onYtdlpConfigOrToolsChange } from './ytdlp.js';
 import { initFfmpegView, onFfmpegConfigOrToolsChange, onFfmpegJobUpdate, onFfmpegJobLog } from './ffmpeg.js';
 import { initToolingView, renderToolingView } from './tooling.js';
+import { trayJobUpdate, trayJobRemoved, trayViewChanged, traySyncFromState } from './downloadtray.js';
 
 export const state = {
   config: {
@@ -183,6 +184,8 @@ export function switchView(viewName) {
   const subEl = document.getElementById('page-subtitle');
   if (titleEl) titleEl.textContent = meta.title;
   if (subEl) subEl.textContent = meta.subtitle;
+
+  trayViewChanged();
 
   if (viewName === 'queue') {
     renderQueueView();
@@ -522,6 +525,9 @@ function renderJobCard(job, isHistory = false) {
   return `
     <div class="job-card" data-job-id="${escapeHtml(job.id)}">
       <div class="job-top">
+        ${job.tool !== 'ffmpeg' && safeUrl(job.meta?.thumbnail || '')
+          ? `<img class="job-thumb" src="${escapeHtml(safeUrl(job.meta.thumbnail))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`
+          : ''}
         <div class="job-info">
           <div class="job-title-row">
             <span class="chip">${escapeHtml(toolLabel)}</span>
@@ -653,6 +659,7 @@ export function renderQueueView() {
       } else if (action === 'toggle-log') {
         if (state.expandedLogs.has(id)) {
           state.expandedLogs.delete(id);
+      trayJobRemoved(id);
         } else {
           state.expandedLogs.add(id);
           try {
@@ -741,6 +748,7 @@ function upsertJob(job) {
 
   updateQueueBadge();
   onFfmpegJobUpdate(job);
+  trayJobUpdate(job);
 
   if (state.activeView === 'queue' && state.queueSubtab === 'queue') {
     renderQueueView();
@@ -825,6 +833,7 @@ async function bootstrap() {
     loadJobs(),
     loadHistory(),
   ]);
+  traySyncFromState();
 
   createEventStream({
     onJobUpdate: upsertJob,

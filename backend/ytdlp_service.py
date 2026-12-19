@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -247,6 +248,12 @@ def _build_download_args(
     else:
         raise ValueError(f"Unsupported preset: {preset}")
 
+    # Always embed the video's thumbnail as cover art (converted to JPG so every container accepts it).
+    if ffmpeg:
+        cmd.extend(["--embed-thumbnail", "--convert-thumbnails", "jpg"])
+    else:
+        warning = (warning + " " if warning else "") + "FFmpeg not found: thumbnail cannot be embedded."
+
     if subtitles:
         langs = (subtitle_langs or "en").strip()
         cmd.extend(["--write-subs", "--write-auto-subs", "--sub-langs", langs])
@@ -272,6 +279,7 @@ def run_download_job(
     embed_subs: bool = False,
     allow_playlist: bool = False,
     output_dir: Path,
+    hints: dict[str, str] | None = None,
 ) -> str | None:
     ctx.raise_if_cancelled()
 
@@ -297,6 +305,28 @@ def run_download_job(
     if warning:
         ctx.log(f"[warning] {warning}")
     ctx.log(f"Starting yt-dlp download: {url}")
+
+    # Thumbnail + real title for the UI (queue page and downloads tray).
+    hints = hints or {}
+    if hints.get("thumbnail") or hints.get("title"):
+        ctx.update(
+            title=hints.get("title") or None,
+            meta_patch={"thumbnail": hints.get("thumbnail", "")},
+            force_emit=True,
+        )
+    else:
+        def _fetch_hints() -> None:
+            try:
+                info = probe_url(url, config_store, allow_playlist=allow_playlist)
+                ctx.update(
+                    title=info.get("title") or None,
+                    meta_patch={"thumbnail": info.get("thumbnail") or ""},
+                    force_emit=True,
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_fetch_hints, name="ytdlp-hints", daemon=True).start()
 
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
