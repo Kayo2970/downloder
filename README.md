@@ -1,6 +1,8 @@
-# Video Downloader & Converter — v1.0.0
+# Video Downloader & Converter — v1.0.1
 
-A sleek, zero-dependency, liquid-glass local web GUI for **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **[FFmpeg](https://github.com/ffmpeg/ffmpeg)** supporting **Windows, macOS, and Linux**.
+A sleek, native-window, liquid-glass desktop GUI for **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **[FFmpeg](https://github.com/ffmpeg/ffmpeg)** supporting **Windows, macOS, and Linux**.
+
+Opens in its own **native OS application window** (via `pywebview`) — no terminal popup, no browser tabs, and no `localhost` URL bar.
 
 ## Features
 

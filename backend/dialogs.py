@@ -124,6 +124,7 @@ def pick_folder(initial_dir: str | None = None) -> str | None:
             errors="replace",
             timeout=180,
             shell=False,
+            creationflags=CREATION_FLAGS,
         )
         if proc.returncode != 0:
             raise RuntimeError((proc.stderr or "Failed to open folder dialog").strip())
@@ -153,6 +154,7 @@ def pick_files(multiple: bool = True, title: str = "Select media file(s)") -> li
             errors="replace",
             timeout=180,
             shell=False,
+            creationflags=CREATION_FLAGS,
         )
         if proc.returncode != 0:
             raise RuntimeError((proc.stderr or "Failed to open file dialog").strip())

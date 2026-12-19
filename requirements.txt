@@ -1,7 +1,3 @@
-# This application uses the Python 3.12 standard library only.
-# No third-party Python packages are required to run the server or UI.
-#
-# External CLI binaries (auto-detected on PATH or configurable in the Tooling tab):
-#   - yt-dlp  (https://github.com/yt-dlp/yt-dlp)
-#   - ffmpeg  (https://github.com/ffmpeg/ffmpeg)
-#   - ffprobe (bundled with ffmpeg)
+# Core backend uses Python 3.10+ standard library only (zero required deps).
+# Optional — install for a native desktop app window (no browser / URL bar):
+pywebview>=5.0

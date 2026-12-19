@@ -1,22 +1,22 @@
 /* Media Studio — Liquid Glass Design System (Zero external dependencies) */
 
 :root {
-  --bg-base: #060913;
-  --glass-bg: rgba(15, 23, 42, 0.56);
-  --glass-bg-strong: rgba(15, 23, 42, 0.72);
-  --glass-bg-soft: rgba(30, 41, 59, 0.36);
-  --glass-bg-hover: rgba(51, 65, 85, 0.44);
-  --glass-input: rgba(9, 14, 28, 0.58);
+  --bg-base: #070b14;
+  --glass-bg: rgba(15, 23, 42, 0.62);
+  --glass-bg-strong: rgba(14, 21, 38, 0.8);
+  --glass-bg-soft: rgba(30, 41, 59, 0.38);
+  --glass-bg-hover: rgba(51, 65, 85, 0.48);
+  --glass-input: rgba(7, 12, 24, 0.66);
 
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-default: rgba(255, 255, 255, 0.14);
-  --border-specular: rgba(255, 255, 255, 0.22);
-  --border-focus: rgba(96, 165, 250, 0.72);
+  --border-specular: rgba(255, 255, 255, 0.24);
+  --border-focus: rgba(96, 165, 250, 0.78);
 
   --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
-  --text-dim: #64748b;
+  --text-secondary: #d5dde9;
+  --text-muted: #9aa7ba;
+  --text-dim: #6f7e95;
 
   --accent: #3b82f6;
   --accent-bright: #60a5fa;
@@ -2489,4 +2489,108 @@ body {
   color: var(--text-muted);
   flex-shrink: 0;
   padding-left: 6px;
+}
+
+/* ==========================================================================
+   Native Desktop Polish & UI/UX Refinement
+   ========================================================================== */
+
+html {
+  color-scheme: dark;
+  text-rendering: optimizeLegibility;
+}
+
+/* Keep navigation chrome feeling like a native desktop app */
+.sidebar,
+.nav-item,
+.btn,
+.preset-card,
+.status-pill,
+.badge,
+.tab-btn {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Crisp optical tracking on headings & tabular alignment on numeric readouts */
+.view-title,
+.brand-name,
+.card-title,
+.modal-title {
+  letter-spacing: -0.02em;
+}
+
+.playlist-track-dur,
+.playlist-track-num,
+.range-val,
+.dl-tray,
+.progress-meta,
+.badge {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Consistent accessible focus ring for keyboard navigation */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+/* Tactile press feedback on interactive cards & buttons */
+.btn:active:not(:disabled),
+.preset-card:active:not(:disabled),
+.nav-item:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+/* Elevated liquid-glass primary card highlight */
+.card {
+  border-color: var(--border-default);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* Subtle native-feeling dark scrollbars */
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* Respect OS reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .ambient-orb {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
