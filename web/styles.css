@@ -1443,8 +1443,9 @@ body {
 /* Toasts */
 .toast-container {
   position: fixed;
-  right: 22px;
-  bottom: 22px;
+  top: 20px;
+  right: 20px;
+  bottom: auto;
   z-index: 9999;
   display: flex;
   flex-direction: column;
@@ -2203,7 +2204,8 @@ body {
 
 .dl-tray {
   position: fixed;
-  left: calc(var(--sidebar-w) + 16px);
+  right: 20px;
+  left: auto;
   bottom: 16px;
   z-index: 9000;
   width: 380px;
@@ -2373,5 +2375,118 @@ body {
 .dl-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 @media (max-width: 860px) {
-  .dl-tray { left: 16px; }
+  .dl-tray { right: 16px; left: auto; }
+}
+
+/* Interactive Playlist Track Picker */
+.playlist-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.playlist-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.playlist-toolbar .input {
+  flex: 1;
+  min-width: 180px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.playlist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.playlist-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: background 130ms ease, border-color 130ms ease;
+  user-select: none;
+}
+
+.playlist-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--border-subtle);
+}
+
+.playlist-row.is-selected {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+.playlist-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.playlist-idx {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  min-width: 22px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.playlist-thumb {
+  width: 56px;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--glass-input);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.playlist-track-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.playlist-track-title {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-track-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-track-dur {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  padding-left: 6px;
 }

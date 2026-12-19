@@ -40,6 +40,7 @@ from .updates_service import UpdatesService
 from .ytdlp_service import (
     ALLOWED_PRESETS as YTDLP_PRESETS,
     ToolMissingError,
+    normalize_playlist_items,
     probe_url,
     run_download_job,
 )
@@ -446,6 +447,7 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
         subtitle_langs = str(body.get("subtitle_langs") or "en").strip()
         embed_subs = bool(body.get("embed_subs", False))
         allow_playlist = bool(body.get("allow_playlist", False))
+        playlist_items = normalize_playlist_items(body.get("playlist_items"))
         output_dir = self.ctx.config.resolve_output_dir(body.get("output_dir"))
 
         raw_hints = body.get("hints") if isinstance(body.get("hints"), dict) else {}
@@ -481,6 +483,7 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                     subtitle_langs=subtitle_langs,
                     embed_subs=embed_subs,
                     allow_playlist=allow_playlist,
+                    playlist_items=playlist_items or None,
                     output_dir=output_dir,
                     hints=hn,
                 ),

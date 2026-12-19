@@ -2,6 +2,7 @@
  * ytdlp.js — Friendly Download Media view:
  *   - Auto-fetches metadata immediately on URL paste (debounced input fallback)
  *   - Sleek shimmer loading skeleton while fetching
+ *   - Interactive playlist track selector (filter, select all/clear, per-song toggle)
  *   - Simple visual quality cards (Best, 1080p, 720p, 480p, MP3, M4A, FLAC)
  *   - Estimated size hints from probed metadata
  *   - Raw format table & expressions tucked into collapsed "Advanced options"
@@ -46,6 +47,8 @@ const ytdlpState = {
   probing: false,
   submitting: false,
   advancedOpen: false,
+  selectedIndices: new Set(),
+  playlistFilter: '',
 };
 
 let autoProbeTimer = null;
@@ -64,6 +67,32 @@ function isValidHttpUrl(str) {
   } catch {
     return false;
   }
+}
+
+function getPlaylistEntries() {
+  const data = ytdlpState.probeData;
+  if (!data || !data.is_playlist || !Array.isArray(data.entries)) return [];
+  return data.entries;
+}
+
+function getDownloadButtonLabel() {
+  if (ytdlpState.submitting) return null;
+  const entries = getPlaylistEntries();
+  if (entries.length > 0) {
+    const sel = ytdlpState.selectedIndices.size;
+    if (sel === 0) return 'Select songs to download';
+    if (sel === entries.length) return `Download all ${entries.length}`;
+    return `Download ${sel} selected`;
+  }
+  const urlCount = getUrlList().length;
+  return urlCount > 1 ? `Download ${urlCount} Items` : 'Download Now';
+}
+
+function isDownloadDisabled() {
+  if (ytdlpState.submitting) return true;
+  const entries = getPlaylistEntries();
+  if (entries.length > 0 && ytdlpState.selectedIndices.size === 0) return true;
+  return false;
 }
 
 function estimatePresetSize(presetId) {
@@ -139,6 +168,68 @@ function renderBanner() {
   return banners.join('');
 }
 
+function renderPlaylistPicker() {
+  const entries = getPlaylistEntries();
+  if (entries.length === 0) return '';
+
+  const filter = ytdlpState.playlistFilter.trim().toLowerCase();
+  const visible = filter
+    ? entries.filter((e) => {
+        const hay = `${e.title || ''} ${e.uploader || ''}`.toLowerCase();
+        return hay.includes(filter);
+      })
+    : entries;
+
+  return `
+    <div class="card playlist-picker">
+      <div class="card-header" style="margin-bottom:0;flex-wrap:wrap;">
+        <div>
+          <h2 class="card-title">Playlist Tracks</h2>
+          <p class="card-desc" id="ytdlp-playlist-count">${ytdlpState.selectedIndices.size} of ${entries.length} songs selected</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" type="button" id="ytdlp-pl-select-all">Select all</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="ytdlp-pl-clear-all">Clear</button>
+        </div>
+      </div>
+
+      <div class="playlist-toolbar">
+        <input
+          class="input"
+          id="ytdlp-pl-filter"
+          type="text"
+          placeholder="Filter songs…"
+          value="${escapeHtml(ytdlpState.playlistFilter)}"
+        />
+      </div>
+
+      <div class="playlist-list" id="ytdlp-playlist-list">
+        ${visible.length > 0
+          ? visible.map((entry, pos) => {
+              const idx = Number(entry.index) || (pos + 1);
+              const checked = ytdlpState.selectedIndices.has(idx);
+              const thumb = safeUrl(entry.thumbnail);
+              const dur = entry.duration ? formatDuration(entry.duration) : '';
+              return `
+                <div class="playlist-row ${checked ? 'is-selected' : ''}" data-pl-idx="${idx}" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" tabindex="0">
+                  <input type="checkbox" ${checked ? 'checked' : ''} data-pl-checkbox="${idx}" aria-label="Select track ${idx}" />
+                  <span class="playlist-idx">${String(idx).padStart(2, '0')}</span>
+                  ${thumb ? `<img class="playlist-thumb" src="${escapeHtml(thumb)}" alt="" loading="lazy" />` : ''}
+                  <div class="playlist-track-info">
+                    <span class="playlist-track-title">${escapeHtml(entry.title || `Track ${idx}`)}</span>
+                    ${entry.uploader ? `<span class="playlist-track-sub">${escapeHtml(entry.uploader)}</span>` : ''}
+                  </div>
+                  ${dur ? `<span class="playlist-track-dur">${escapeHtml(dur)}</span>` : ''}
+                </div>
+              `;
+            }).join('')
+          : '<div class="empty-state" style="padding:18px;">No songs match your filter.</div>'
+        }
+      </div>
+    </div>
+  `;
+}
+
 function renderPreviewSection() {
   if (ytdlpState.probing) {
     return `
@@ -196,6 +287,7 @@ function renderPreviewSection() {
         </div>
       </div>
     </div>
+    ${renderPlaylistPicker()}
   `;
 }
 
@@ -264,6 +356,7 @@ export function renderYtdlpView() {
 
   const effectiveOutDir = ytdlpState.outputDir || state.config.output_dir || '';
   const urlCount = getUrlList().length;
+  const dlLabel = getDownloadButtonLabel();
 
   container.innerHTML = `
     <div id="ytdlp-banners" style="display:flex;flex-direction:column;gap:10px;">
@@ -291,7 +384,7 @@ export function renderYtdlpView() {
           <div class="toggle-row">
             <label class="toggle">
               <input type="checkbox" id="ytdlp-allow-playlist" ${ytdlpState.allowPlaylist ? 'checked' : ''} />
-              <span>Include whole playlist</span>
+              <span>Whole playlist</span>
             </label>
           </div>
           <button class="btn btn-ghost btn-sm" type="button" id="ytdlp-fetch-btn" ${ytdlpState.probing ? 'disabled' : ''}>
@@ -301,7 +394,7 @@ export function renderYtdlpView() {
       </div>
     </div>
 
-    <div id="ytdlp-preview-wrap">
+    <div id="ytdlp-preview-wrap" style="display:flex;flex-direction:column;gap:18px;">
       ${renderPreviewSection()}
     </div>
 
@@ -382,8 +475,8 @@ export function renderYtdlpView() {
 
       <div class="form-actions" style="margin-top:18px;border-top:1px solid var(--border-subtle);padding-top:16px;">
         <button class="btn btn-ghost" type="button" id="ytdlp-view-queue-btn">View Queue</button>
-        <button class="btn btn-primary btn-lg" type="button" id="ytdlp-download-btn" ${ytdlpState.submitting ? 'disabled' : ''}>
-          ${ytdlpState.submitting ? '<span class="spinner"></span> Starting…' : (urlCount > 1 ? `Download ${urlCount} Items` : 'Download Now')}
+        <button class="btn btn-primary btn-lg" type="button" id="ytdlp-download-btn" ${isDownloadDisabled() ? 'disabled' : ''}>
+          ${ytdlpState.submitting ? '<span class="spinner"></span> Starting…' : escapeHtml(dlLabel)}
         </button>
       </div>
     </div>
@@ -402,6 +495,14 @@ async function runProbe(url, silent = false) {
   try {
     const info = await api.ytdlpProbe(url, ytdlpState.allowPlaylist);
     ytdlpState.probeData = info;
+    ytdlpState.playlistFilter = '';
+    if (info?.is_playlist && Array.isArray(info.entries)) {
+      ytdlpState.selectedIndices = new Set(
+        info.entries.map((e, i) => Number(e.index) || (i + 1))
+      );
+    } else {
+      ytdlpState.selectedIndices = new Set();
+    }
     if (!silent) showToast(`Ready: ${info.title || 'media loaded'}`, 'success', 2800);
   } catch (err) {
     if (!silent) showToast(`Could not load preview: ${err.message}`, 'warning');
@@ -421,6 +522,99 @@ function renderPreviewOnly() {
   }
 }
 
+function updatePlaylistSelectionUI() {
+  const entries = getPlaylistEntries();
+  const countEl = document.getElementById('ytdlp-playlist-count');
+  if (countEl) {
+    countEl.textContent = `${ytdlpState.selectedIndices.size} of ${entries.length} songs selected`;
+  }
+  const dlBtn = document.getElementById('ytdlp-download-btn');
+  if (dlBtn && !ytdlpState.submitting) {
+    dlBtn.textContent = getDownloadButtonLabel();
+    dlBtn.disabled = isDownloadDisabled();
+  }
+}
+
+function bindPlaylistEvents(container) {
+  container.querySelector('#ytdlp-pl-select-all')?.addEventListener('click', () => {
+    const entries = getPlaylistEntries();
+    ytdlpState.selectedIndices = new Set(entries.map((e, i) => Number(e.index) || (i + 1)));
+    container.querySelectorAll('.playlist-row').forEach((row) => {
+      row.classList.add('is-selected');
+      row.setAttribute('aria-checked', 'true');
+      const cb = row.querySelector('input[type="checkbox"]');
+      if (cb) cb.checked = true;
+    });
+    updatePlaylistSelectionUI();
+  });
+
+  container.querySelector('#ytdlp-pl-clear-all')?.addEventListener('click', () => {
+    ytdlpState.selectedIndices.clear();
+    container.querySelectorAll('.playlist-row').forEach((row) => {
+      row.classList.remove('is-selected');
+      row.setAttribute('aria-checked', 'false');
+      const cb = row.querySelector('input[type="checkbox"]');
+      if (cb) cb.checked = false;
+    });
+    updatePlaylistSelectionUI();
+  });
+
+  const filterEl = container.querySelector('#ytdlp-pl-filter');
+  filterEl?.addEventListener('input', () => {
+    ytdlpState.playlistFilter = filterEl.value;
+    const caret = filterEl.selectionStart;
+    renderYtdlpView();
+    const nextFilter = document.getElementById('ytdlp-pl-filter');
+    if (nextFilter) {
+      nextFilter.focus();
+      try {
+        nextFilter.setSelectionRange(caret, caret);
+      } catch {
+        // ignore selection errors
+      }
+    }
+  });
+
+  const toggleIndex = (idx, row) => {
+    if (ytdlpState.selectedIndices.has(idx)) {
+      ytdlpState.selectedIndices.delete(idx);
+    } else {
+      ytdlpState.selectedIndices.add(idx);
+    }
+    const checked = ytdlpState.selectedIndices.has(idx);
+    row.classList.toggle('is-selected', checked);
+    row.setAttribute('aria-checked', checked ? 'true' : 'false');
+    const cb = row.querySelector('input[type="checkbox"]');
+    if (cb) cb.checked = checked;
+    updatePlaylistSelectionUI();
+  };
+
+  container.querySelectorAll('.playlist-row').forEach((row) => {
+    const idx = Number(row.dataset.plIdx);
+    row.addEventListener('click', (e) => {
+      if (e.target && e.target.matches('input[type="checkbox"]')) return;
+      toggleIndex(idx, row);
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        toggleIndex(idx, row);
+      }
+    });
+    const cb = row.querySelector('input[type="checkbox"]');
+    cb?.addEventListener('change', () => {
+      if (cb.checked) {
+        ytdlpState.selectedIndices.add(idx);
+      } else {
+        ytdlpState.selectedIndices.delete(idx);
+      }
+      row.classList.toggle('is-selected', cb.checked);
+      row.setAttribute('aria-checked', cb.checked ? 'true' : 'false');
+      updatePlaylistSelectionUI();
+    });
+  });
+}
+
 function updateUrlMeta() {
   const count = getUrlList().length;
   const countEl = document.getElementById('ytdlp-url-count');
@@ -434,7 +628,8 @@ function updateUrlMeta() {
   }
   const dlBtn = document.getElementById('ytdlp-download-btn');
   if (dlBtn && !ytdlpState.submitting) {
-    dlBtn.textContent = count > 1 ? `Download ${count} Items` : 'Download Now';
+    dlBtn.textContent = getDownloadButtonLabel();
+    dlBtn.disabled = isDownloadDisabled();
   }
 }
 
@@ -479,6 +674,10 @@ function bindYtdlpEvents(container) {
 
   container.querySelector('#ytdlp-allow-playlist')?.addEventListener('change', (e) => {
     ytdlpState.allowPlaylist = e.target.checked;
+    const first = getUrlList()[0];
+    if (ytdlpState.allowPlaylist && first && isValidHttpUrl(first) && !ytdlpState.probeData?.is_playlist) {
+      runProbe(first, true);
+    }
   });
 
   container.querySelector('#ytdlp-fetch-btn')?.addEventListener('click', async () => {
@@ -493,8 +692,12 @@ function bindYtdlpEvents(container) {
   container.querySelector('#ytdlp-clear-probe')?.addEventListener('click', () => {
     ytdlpState.probeData = null;
     ytdlpState.lastProbedUrl = '';
+    ytdlpState.selectedIndices = new Set();
+    ytdlpState.playlistFilter = '';
     renderYtdlpView();
   });
+
+  bindPlaylistEvents(container);
 
   container.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -575,6 +778,12 @@ function bindYtdlpEvents(container) {
       return;
     }
 
+    const entries = getPlaylistEntries();
+    if (entries.length > 0 && ytdlpState.selectedIndices.size === 0) {
+      showToast('Select at least one song to download.', 'warning');
+      return;
+    }
+
     const payload = {
       urls,
       preset: ytdlpState.preset,
@@ -587,6 +796,10 @@ function bindYtdlpEvents(container) {
       output_dir: ytdlpState.outputDir.trim() || state.config.output_dir || '',
     };
 
+    if (entries.length > 0 && ytdlpState.selectedIndices.size < entries.length) {
+      payload.playlist_items = Array.from(ytdlpState.selectedIndices).sort((a, b) => a - b);
+    }
+
     // Reuse the thumbnail/title we already fetched for the previewed URL.
     const probed = ytdlpState.probeData;
     if (probed && probed.thumbnail && urls.length === 1) {
@@ -597,7 +810,7 @@ function bindYtdlpEvents(container) {
     renderYtdlpView();
     try {
       const res = await api.ytdlpDownload(payload);
-      // The lower-left tray ("On it — downloading…") takes over from here; stay on this page.
+      // The lower-right tray ("On it — downloading…") takes over from here; stay on this page.
       const count = Array.isArray(res?.jobs) ? res.jobs.length : urls.length;
       (res?.jobs || []).forEach(trayJobUpdate);
       showToast(`Started ${count} download${count === 1 ? '' : 's'}.`, 'success');

@@ -146,16 +146,13 @@ def probe_url(url: str, config_store: ConfigStore, allow_playlist: bool = False)
     # Extract thumbnail safely
     thumbnail = data.get("thumbnail") or ""
     if not thumbnail and isinstance(entries, list) and entries:
-        first = entries[0] or {}
-        thumbnail = first.get("thumbnail") or ""
-        if not thumbnail and isinstance(first.get("thumbnails"), list) and first["thumbnails"]:
-            thumbnail = first["thumbnails"][-1].get("url") or ""
+        thumbnail = _extract_entry_thumbnail(entries[0] or {})
 
     subs_dict = data.get("subtitles") or {}
     sub_langs = sorted([str(k) for k in subs_dict.keys()]) if isinstance(subs_dict, dict) else []
 
     duration = data.get("duration")
-    return {
+    result: dict[str, Any] = {
         "url": clean_url,
         "id": str(data.get("id") or ""),
         "title": str(data.get("title") or clean_url),
@@ -168,6 +165,75 @@ def probe_url(url: str, config_store: ConfigStore, allow_playlist: bool = False)
         "formats": _clean_formats(data.get("formats")),
         "subtitles": sub_langs,
     }
+    if is_playlist and isinstance(entries, list):
+        result["entries"] = _clean_playlist_entries(entries, clean_url)
+    return result
+
+
+def _extract_entry_thumbnail(entry: dict[str, Any]) -> str:
+    thumbs = entry.get("thumbnails")
+    if isinstance(thumbs, list) and thumbs:
+        for item in reversed(thumbs):
+            if isinstance(item, dict) and item.get("url"):
+                return str(item["url"])
+    return str(entry.get("thumbnail") or "")
+
+
+def _clean_playlist_entries(entries: list[Any], parent_url: str) -> list[dict[str, Any]]:
+    is_yt = bool(re.search(r"(youtube\.com|youtu\.be)", parent_url, re.IGNORECASE))
+    cleaned: list[dict[str, Any]] = []
+    for idx, raw in enumerate(entries, start=1):
+        if not isinstance(raw, dict):
+            continue
+        entry_id = str(raw.get("id") or "")
+        raw_url = str(raw.get("url") or raw.get("webpage_url") or "").strip()
+        if raw_url and re.match(r"^https?://", raw_url, re.IGNORECASE):
+            entry_url = raw_url
+        elif entry_id and is_yt:
+            entry_url = f"https://www.youtube.com/watch?v={entry_id}"
+        else:
+            entry_url = str(raw.get("webpage_url") or "")
+        cleaned.append(
+            {
+                "index": idx,
+                "id": entry_id,
+                "title": str(raw.get("title") or entry_url or f"Track {idx}"),
+                "url": entry_url,
+                "duration": raw.get("duration"),
+                "uploader": str(raw.get("uploader") or raw.get("channel") or ""),
+                "thumbnail": _extract_entry_thumbnail(raw),
+            }
+        )
+    return cleaned
+
+
+def normalize_playlist_items(playlist_items: str | list[int] | None) -> str:
+    """Validate and normalize playlist item indices into a sorted, deduped '1,3,5' string."""
+    if playlist_items is None:
+        return ""
+    tokens: list[Any]
+    if isinstance(playlist_items, str):
+        stripped = playlist_items.strip()
+        if not stripped:
+            return ""
+        tokens = [t.strip() for t in stripped.split(",") if t.strip()]
+    elif isinstance(playlist_items, list):
+        tokens = playlist_items
+    else:
+        raise ValueError("playlist_items must be a list of positive integers or a comma-separated string.")
+
+    indices: set[int] = set()
+    for tok in tokens:
+        if isinstance(tok, bool):
+            raise ValueError(f"Invalid playlist item index: {tok}")
+        try:
+            val = int(tok)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid playlist item index: {tok}") from exc
+        if val < 1:
+            raise ValueError(f"Playlist item index must be >= 1: {val}")
+        indices.add(val)
+    return ",".join(str(i) for i in sorted(indices))
 
 
 def _build_download_args(
@@ -182,6 +248,7 @@ def _build_download_args(
     subtitle_langs: str,
     embed_subs: bool,
     allow_playlist: bool,
+    playlist_items: str | list[int] | None = None,
     output_dir: Path,
 ) -> tuple[list[str], str | None]:
     warning: str | None = None
@@ -198,6 +265,9 @@ def _build_download_args(
     if allow_playlist:
         cmd.extend(["-o", "%(playlist_index)02d - %(title)s [%(id)s].%(ext)s"])
         cmd.append("--yes-playlist")
+        items_expr = normalize_playlist_items(playlist_items)
+        if items_expr:
+            cmd.extend(["--playlist-items", items_expr])
     else:
         cmd.extend(["-o", "%(title)s [%(id)s].%(ext)s"])
         cmd.append("--no-playlist")
@@ -278,6 +348,7 @@ def run_download_job(
     subtitle_langs: str = "en",
     embed_subs: bool = False,
     allow_playlist: bool = False,
+    playlist_items: str | list[int] | None = None,
     output_dir: Path,
     hints: dict[str, str] | None = None,
 ) -> str | None:
@@ -299,6 +370,7 @@ def run_download_job(
         subtitle_langs=subtitle_langs,
         embed_subs=embed_subs,
         allow_playlist=allow_playlist,
+        playlist_items=playlist_items,
         output_dir=output_dir,
     )
 
