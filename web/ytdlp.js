@@ -485,15 +485,18 @@ export function renderYtdlpView() {
   bindYtdlpEvents(container);
 }
 
+let probeSeq = 0;
+
 async function runProbe(url, silent = false) {
   if (!url || !isValidHttpUrl(url)) return;
-  if (ytdlpState.probing) return;
+  const seq = ++probeSeq;
   ytdlpState.probing = true;
   ytdlpState.lastProbedUrl = url;
   renderPreviewOnly();
 
   try {
     const info = await api.ytdlpProbe(url, ytdlpState.allowPlaylist);
+    if (seq !== probeSeq) return; // superseded by a newer paste or toggle
     ytdlpState.probeData = info;
     ytdlpState.playlistFilter = '';
     if (info?.is_playlist && Array.isArray(info.entries)) {
@@ -505,10 +508,13 @@ async function runProbe(url, silent = false) {
     }
     if (!silent) showToast(`Ready: ${info.title || 'media loaded'}`, 'success', 2800);
   } catch (err) {
+    if (seq !== probeSeq) return;
     if (!silent) showToast(`Could not load preview: ${err.message}`, 'warning');
   } finally {
-    ytdlpState.probing = false;
-    renderYtdlpView();
+    if (seq === probeSeq) {
+      ytdlpState.probing = false;
+      renderYtdlpView();
+    }
   }
 }
 
@@ -675,8 +681,14 @@ function bindYtdlpEvents(container) {
   container.querySelector('#ytdlp-allow-playlist')?.addEventListener('change', (e) => {
     ytdlpState.allowPlaylist = e.target.checked;
     const first = getUrlList()[0];
-    if (ytdlpState.allowPlaylist && first && isValidHttpUrl(first) && !ytdlpState.probeData?.is_playlist) {
-      runProbe(first, true);
+    if (first && isValidHttpUrl(first)) {
+      if (ytdlpState.allowPlaylist && !ytdlpState.probeData?.is_playlist) {
+        runProbe(first, true);
+      } else if (!ytdlpState.allowPlaylist && ytdlpState.probeData?.is_playlist) {
+        ytdlpState.selectedIndices = new Set();
+        ytdlpState.playlistFilter = '';
+        runProbe(first, true);
+      }
     }
   });
 

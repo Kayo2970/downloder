@@ -1777,7 +1777,9 @@ body {
   width: 100%;
   padding: 7px;
   border-radius: 22px;
-  background: var(--bg-elevated);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
   color: var(--trim-ink);
   user-select: none;
   -webkit-user-select: none;
@@ -2513,7 +2515,7 @@ html {
 }
 
 /* Crisp optical tracking on headings & tabular alignment on numeric readouts */
-.view-title,
+.page-title,
 .brand-name,
 .card-title,
 .modal-title {

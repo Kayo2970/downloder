@@ -173,9 +173,10 @@ def open_folder(target_path: str) -> None:
         raise ValueError("Path is required.")
     path = Path(target_path).expanduser()
     if not path.exists():
-        # Try opening parent directory if file doesn't exist yet
-        if path.parent.exists():
-            path = path.parent
+        # Only fall back to parent directory for a missing file path (never a bare drive root).
+        parent = path.parent
+        if path.suffix and parent != path and parent.parent != parent and parent.exists():
+            path = parent
         else:
             raise FileNotFoundError(f"Path does not exist: {target_path}")
 
@@ -185,6 +186,7 @@ def open_folder(target_path: str) -> None:
             subprocess.Popen(
                 ["explorer", f"/select,{resolved}"],
                 shell=False,
+                creationflags=CREATION_FLAGS,
             )
         else:
             os.startfile(resolved)  # type: ignore[attr-defined]
