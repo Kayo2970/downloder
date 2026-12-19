@@ -383,6 +383,18 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
         allow_playlist = bool(body.get("allow_playlist", False))
         output_dir = self.ctx.config.resolve_output_dir(body.get("output_dir"))
 
+        raw_hints = body.get("hints") if isinstance(body.get("hints"), dict) else {}
+
+        def _hints_for(u: str) -> dict[str, str]:
+            h = raw_hints.get(u)
+            if not isinstance(h, dict):
+                return {}
+            thumb = str(h.get("thumbnail") or "")
+            return {
+                "thumbnail": thumb if re.match(r"^https?://", thumb, re.IGNORECASE) else "",
+                "title": str(h.get("title") or "")[:300],
+            }
+
         created: list[dict[str, Any]] = []
         for url in urls:
             if not re.match(r"^https?://", url, re.IGNORECASE):
@@ -393,7 +405,7 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                 title=url,
                 output_dir=str(output_dir),
                 meta={"url": url, "preset": preset},
-                runner=lambda ctx, u=url: run_download_job(
+                runner=lambda ctx, u=url, hn=_hints_for(url): run_download_job(
                     ctx,
                     self.ctx.config,
                     url=u,
@@ -405,6 +417,7 @@ class MediaStudioHandler(BaseHTTPRequestHandler):
                     embed_subs=embed_subs,
                     allow_playlist=allow_playlist,
                     output_dir=output_dir,
+                    hints=hn,
                 ),
             )
             created.append(job)

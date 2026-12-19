@@ -1727,3 +1727,192 @@ body {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Downloads tray (lower-left popup) — see web/downloadtray.js
+   ========================================================================== */
+
+.job-thumb {
+  flex: none;
+  width: 112px;
+  height: 63px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+}
+
+.dl-tray {
+  position: fixed;
+  left: calc(var(--sidebar-w) + 16px);
+  bottom: 16px;
+  z-index: 9000;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 20px;
+  background: rgba(23, 32, 51, 0.92);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.85), 0 6px 18px -8px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  color: var(--text-primary);
+}
+
+.dl-tray[hidden] { display: none; }
+
+.dl-tray.is-in {
+  animation: dl-tray-in 420ms cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+
+@keyframes dl-tray-in {
+  from { opacity: 0; transform: translateY(24px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+.dl-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 8px 8px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.dl-head:hover { background: rgba(255, 255, 255, 0.04); }
+.dl-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.dl-head-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: #93c5fd;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dl-tray.is-done .dl-head-icon { background: var(--success-soft); color: #6ee7b7; }
+
+.dl-spin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(147, 197, 253, 0.3);
+  border-top-color: #93c5fd;
+  animation: trim-spin 0.8s linear infinite;
+}
+
+.dl-head-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.dl-head-text strong { font-size: 13.5px; font-weight: 600; }
+.dl-head-text small { font-size: 11.5px; color: var(--text-muted); }
+
+.dl-x {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dl-x:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+
+.dl-overall,
+.dl-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.dl-overall { margin: 0 8px 8px; }
+
+.dl-overall i,
+.dl-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  transition: width 300ms ease;
+}
+
+.dl-bar { margin: 5px 0 4px; }
+.dl-bar.is-completed i { background: var(--success); }
+.dl-bar.is-failed i,
+.dl-bar.is-cancelled i { background: var(--danger); }
+
+.dl-tray .animated-list__viewport { padding: 2px; }
+
+.dl-tray .animated-list__item { padding: 8px 12px 8px 8px; }
+
+.dl-tray .animated-list__lead.dl-lead {
+  width: 68px;
+  height: 42px;
+  border-radius: 9px;
+}
+
+.dl-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--al-muted);
+}
+
+.dl-fallback svg { width: 20px; height: 20px; }
+
+.dl-tray .animated-list__title { font-size: 13px; }
+.dl-tray .animated-list__description { font-size: 11.5px; }
+.dl-pct { min-width: 34px; text-align: right; }
+
+.dl-detail {
+  margin: 8px 4px 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+  animation: toast-in 180ms ease;
+}
+
+.dl-detail[hidden] { display: none; }
+
+.dl-detail-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dl-detail dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 0 0 10px;
+}
+
+.dl-detail dt { color: var(--text-dim); }
+.dl-detail dd { margin: 0; color: var(--text-secondary); word-break: break-all; }
+.dl-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 860px) {
+  .dl-tray { left: 16px; }
+}

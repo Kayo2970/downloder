@@ -11,6 +11,8 @@ A clean, modern, zero-dependency local web GUI for **[yt-dlp](https://github.com
   - Subtitle download toggle (with language selection) & playlist toggle
   - Native Windows output folder picker
   - Live download progress, speed, and ETA via Server-Sent Events (SSE)
+  - Video thumbnail is always embedded as cover art (`--embed-thumbnail`, needs FFmpeg)
+  - Lower-left "On it — downloading…" tray (built on a vanilla port of React Bits' AnimatedList) with each video's thumbnail, live progress, click-through details, and a link to the Downloads page
 - **FFmpeg Studio**
   - Native file picker and drag-and-drop upload fallback
   - Stream, codec, resolution, and duration inspection via `ffprobe`
